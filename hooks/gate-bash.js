@@ -8,6 +8,7 @@
 //   test runs by implementer/simplifier                   -> "deny" (no tests during coding)
 // Wrapped commands (bash -c, pwsh -Command / -EncodedCommand, cmd /c, eval) are unwrapped and classified too.
 // Never rewrites the command.
+const os = require('os');
 const c = require('./lib/common');
 const sh = require('./lib/shell');
 const profiles = require('./lib/profiles');
@@ -17,6 +18,8 @@ const input = c.readInput();
 const cmd = String((input.tool_input && input.tool_input.command) || '');
 if (!cmd.trim()) process.exit(0);
 const agent = c.agentName(input);
+const cwd = input.cwd || process.cwd();
+const unquote = (x) => String(x).replace(/^["']+|["']+$/g, '').replace(/\\/g, '/');
 
 const findings = [];
 const seen = new Set();
@@ -43,13 +46,58 @@ const HOW2 = 'Approve only after reviewing the staged diff and the test-runner r
 const HOW3 = 'Approve only if the commit(s) and PR text are what you want published.';
 const HOW4 = 'GitHub issues are the source of truth; approve only if this issue change is intended.';
 
-function classifyGit(t) {
-  const sub = sh.subcommands(t, new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace']), 2);
+const GIT_VALUE_OPTS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace']);
+
+function gitTargetCwd(t, segCwd) {
+  let dir = segCwd;
+  let workTree = null;
+  for (let i = 1; i < t.length; i++) {
+    const w = t[i];
+    if (!w.startsWith('-')) break; // reached subcommand
+    if (w === '-C' && i + 1 < t.length) {
+      const val = unquote(t[++i]);
+      if (val) dir = c.resolveFrom(dir, val);
+      continue;
+    }
+    if (w.startsWith('-C') && w.length > 2) {
+      const val = unquote(w.startsWith('-C=') ? w.slice(3) : w.slice(2));
+      if (val) dir = c.resolveFrom(dir, val);
+      continue;
+    }
+    if (w === '--work-tree' && i + 1 < t.length) {
+      workTree = unquote(t[++i]);
+      continue;
+    }
+    if (w.startsWith('--work-tree=')) {
+      workTree = unquote(w.slice('--work-tree='.length));
+      continue;
+    }
+    if (GIT_VALUE_OPTS.has(w)) {
+      i++;
+      continue;
+    }
+  }
+  return workTree ? c.resolveFrom(dir, workTree) : dir;
+}
+
+function classifyGit(t, segCwd) {
+  const sub = sh.subcommands(t, GIT_VALUE_OPTS, 2);
   const s = sub[0];
   if (!s) return;
   if (s === 'commit') {
     ask(G2, '`git commit`', HOW2);
-    const changed = c.changedLocks(c.activeItem(cwd));
+    const targetCwd = gitTargetCwd(t, segCwd);
+    const checkouts = [];
+    for (const d of [...profiles.itemCheckouts(targetCwd), ...profiles.itemCheckouts(cwd)]) {
+      if (!checkouts.some((x) => c.same(x, d))) checkouts.push(d);
+    }
+    const changed = [];
+    for (const d of checkouts) {
+      const act = c.activeItem(d);
+      for (const f of c.changedLocks(act)) {
+        changed.push(c.same(act.info.toplevel, targetCwd) ? f : act.info.toplevel + '/' + f);
+      }
+    }
     if (changed.length) {
       deny(
         `Locked test(s) changed since they were locked: ${changed.join(', ')}. Restore them (the user can, or ` +
@@ -170,7 +218,6 @@ function lockedTestsEverywhere(cwd) {
   return out;
 }
 
-const cwd = input.cwd || process.cwd();
 // test commands / test files of this repo and of every repo bound to the same item
 const rules = profiles.itemTestRules(cwd);
 const buildCmd = profiles.profileFor(cwd).build_cmd;
@@ -208,8 +255,6 @@ const WRITES_ALL_ARGS = new Set([
   'remove-item', 'new-item', 'clear-content', 'move-item', 'rename-item', 'sc', 'ac', 'ri', 'del', 'erase', 'move', 'ren',
 ]);
 const WRITES_LAST_ARG = new Set(['cp', 'install', 'copy-item', 'copy', 'cpi', 'xcopy']);
-
-const unquote = (x) => String(x).replace(/^["']+|["']+$/g, '').replace(/\\/g, '/');
 
 function writeTargets(seg, t) {
   const out = [];
@@ -318,17 +363,57 @@ function gate1(target) {
   }
 }
 
-function classify(command, depth) {
+function nextCwd(t, effectiveCwd, prevCwd) {
+  const prog = t[0];
+  let target = null;
+  let afterDashDash = false;
+  for (let i = 1; i < t.length; i++) {
+    const w = t[i];
+    if (!afterDashDash) {
+      if (w === '--') {
+        afterDashDash = true;
+        continue;
+      }
+      if (/^-(literal)?path$/i.test(w) && i + 1 < t.length) {
+        target = t[i + 1];
+        break;
+      }
+      if (/^-[LPe@]+$/.test(w) || /^\/d$/i.test(w)) continue;
+      if (w === '-') {
+        return { cwd: prevCwd, prev: effectiveCwd };
+      }
+      if (w.startsWith('-')) continue;
+    }
+    target = w;
+    break;
+  }
+  if (target === null) {
+    return prog === 'cd' ? { cwd: os.homedir(), prev: effectiveCwd } : { cwd: effectiveCwd, prev: prevCwd };
+  }
+  const clean = unquote(target);
+  if (!clean) return { cwd: effectiveCwd, prev: prevCwd };
+  return { cwd: c.resolveFrom(effectiveCwd, clean), prev: effectiveCwd };
+}
+
+function classify(command, depth, startCwd = cwd) {
+  let effectiveCwd = startCwd;
+  let prevCwd = startCwd;
   for (const seg of sh.splitSegments(command)) {
     const t = sh.normalizeTokens(sh.tokenize(seg));
     if (!t.length) continue;
     const prog = t[0];
 
     const inner = depth < 3 ? unwrap(t) : null;
-    if (inner) classify(inner, depth + 1);
+    if (inner) classify(inner, depth + 1, effectiveCwd);
     checkProtectedWrites(seg, t);
 
-    if (prog === 'git') classifyGit(t);
+    if (/^(cd|pushd|set-location|sl)$/.test(prog)) {
+      const next = nextCwd(t, effectiveCwd, prevCwd);
+      effectiveCwd = next.cwd;
+      prevCwd = next.prev;
+    }
+
+    if (prog === 'git') classifyGit(t, effectiveCwd);
     else if (prog === 'gh') classifyGh(t, seg);
     else if (prog === 'curl' || /^(invoke-restmethod|invoke-webrequest|irm|iwr)$/.test(prog)) classifyHttp(t, seg);
 

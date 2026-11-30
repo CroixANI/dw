@@ -692,7 +692,7 @@ test('dw-state: frontmatter edits keep $ patterns literally', () => {
   });
 });
 
-// ---------- test lock holds: hashes, commit gate, SubagentStop, release ----------
+// ---------- test lock holds: hashes, commit gate, release ----------
 test('dw-state: lock-tests records a hash per file and verify-locks detects shell edits', () => {
   setPhase('implement');
   lock();
@@ -727,28 +727,6 @@ test('gate 2: commit is denied while a locked test differs from its locked conte
     fs.writeFileSync(LOCKED, original);
     unlock();
     setPhase('implement');
-  }
-});
-
-test('subagent-stop: implementer that changed a locked test is told to report it (once)', () => {
-  setPhase('implement');
-  lock();
-  const original = fs.readFileSync(LOCKED, 'utf8');
-  const stop = (extra) =>
-    spawnSync('node', [HOOK('subagent-stop.js')], {
-      input: JSON.stringify({ hook_event_name: 'SubagentStop', cwd: wt, agent_type: 'dw:implementer', ...extra }),
-      encoding: 'utf8',
-    });
-  try {
-    assert.strictEqual(stop({}).stdout.trim(), '');
-    fs.writeFileSync(LOCKED, 'class T { }\n');
-    const o = JSON.parse(stop({}).stdout);
-    assert.strictEqual(o.decision, 'block');
-    assert.match(o.reason, /EngineTests\.cs/);
-    assert.strictEqual(stop({ stop_hook_active: true }).stdout.trim(), '');
-  } finally {
-    fs.writeFileSync(LOCKED, original);
-    unlock();
   }
 });
 
@@ -802,10 +780,120 @@ test('hooks.json: MCP gate matcher targets GitHub servers only', () => {
   for (const t of ['mcp__claude_ai_Figma__create_new_file', 'mcp__memory__memory_write', 'mcp__gitlab__create_issue']) assert.ok(!re.test(t), t);
 });
 
-test('hooks.json: ExitPlanMode and SubagentStop hooks are registered', () => {
+test('hooks.json: ExitPlanMode hook is registered; no SubagentStop (verify-locks + gate 2 hold the lock)', () => {
   const hooks = JSON.parse(fs.readFileSync(path.join(ROOT, 'hooks', 'hooks.json'), 'utf8')).hooks;
   assert.ok((hooks.PostToolUse || []).some((h) => h.matcher === 'ExitPlanMode'));
-  assert.ok((hooks.SubagentStop || []).length > 0);
+  assert.strictEqual(hooks.SubagentStop, undefined);
+  assert.ok(!fs.existsSync(HOOK('subagent-stop.js')));
+});
+
+test('edit: test-runner may write its report under <item>/runs/ only', () => {
+  setPhase('verify');
+  try {
+    const report = path.join(itemDir, 'runs', 'verify-1.md');
+    assert.strictEqual(run('guard-edit.js', edit(wt, report, 'dw:test-runner')).decision, 'none');
+    assert.strictEqual(run('guard-edit.js', edit(wt, report, 'test-runner')).decision, 'none');
+    assert.strictEqual(run('guard-edit.js', edit(wt, ENGINE, 'dw:test-runner')).decision, 'deny');
+    assert.strictEqual(run('guard-edit.js', edit(wt, path.join(itemDir, 'plan.md'), 'dw:test-runner')).decision, 'deny');
+    assert.strictEqual(run('guard-edit.js', edit(wt, path.join(itemDir, 'runs'), 'dw:test-runner')).decision, 'deny');
+    assert.strictEqual(run('guard-edit.js', edit(wt, path.join(itemDir, 'runs', '..', 'plan.md'), 'dw:test-runner')).decision, 'deny');
+    assert.strictEqual(run('guard-edit.js', edit(wt, path.join(itemDir, 'runs-2', 'verify-1.md'), 'dw:test-runner')).decision, 'deny');
+    assert.strictEqual(run('guard-edit.js', edit(wt, path.join(wt, '.claude', 'dw.json'), 'dw:test-runner')).decision, 'deny');
+    assert.strictEqual(run('guard-edit.js', edit(main, report, 'dw:test-runner')).decision, 'deny');
+
+    // secondary bind-repo checkout cwd: allowed inside <item>/runs/, denied outside
+    const mr = fs.realpathSync.native(fs.mkdtempSync(path.join(tmp, 'tr-bound-')));
+    const mkRepo = (name) => {
+      const r = path.join(mr, name);
+      fs.mkdirSync(r, { recursive: true });
+      g(r, 'init', '-q', '-b', 'main');
+      g(r, 'config', 'user.email', 'dev@example.com');
+      g(r, 'config', 'user.name', 'Dev');
+      fs.writeFileSync(path.join(r, 'a.ts'), 'x\n');
+      g(r, 'add', '.');
+      g(r, 'commit', '-q', '-m', 'init');
+      return r;
+    };
+    const be = mkRepo('shop');
+    const ui = mkRepo('shop.web');
+    const beWt = path.join(mr, 'be-wt');
+    const uiWt = path.join(mr, 'ui-wt');
+    g(be, 'worktree', 'add', '-q', '-b', 'feature/901-x', beWt);
+    g(ui, 'worktree', 'add', '-q', '-b', 'feature/901-x', uiWt);
+    const bItem = path.join(mr, 'shop-research', '901-x');
+    fs.mkdirSync(bItem, { recursive: true });
+    fs.writeFileSync(path.join(bItem, 'plan.md'), '---\nitem_id: 901\nphase: verify\n---\n# Plan\n');
+    assert.strictEqual(stateRun(['init', '--id', '901', '--type', 'task', '--item-dir', bItem], beWt).status, 0);
+    assert.strictEqual(stateRun(['bind-repo', uiWt], beWt).status, 0);
+    assert.strictEqual(run('guard-edit.js', edit(uiWt, path.join(bItem, 'runs', 'verify-2.md'), 'dw:test-runner')).decision, 'none');
+    assert.strictEqual(run('guard-edit.js', edit(uiWt, path.join(uiWt, 'a.ts'), 'dw:test-runner')).decision, 'deny');
+  } finally {
+    setPhase('implement');
+  }
+});
+
+test('gate 2: commit lock check spans bound repos and follows git -C and cd', () => {
+  const mr = fs.realpathSync.native(fs.mkdtempSync(path.join(tmp, 'g2-multi-')));
+  const mkRepo = (name, testRel) => {
+    const r = path.join(mr, name);
+    fs.mkdirSync(path.join(r, path.dirname(testRel)), { recursive: true });
+    g(r, 'init', '-q', '-b', 'main');
+    g(r, 'config', 'core.autocrlf', 'false');
+    g(r, 'config', 'user.email', 'dev@example.com');
+    g(r, 'config', 'user.name', 'Dev');
+    fs.writeFileSync(path.join(r, testRel), 'test("ok", () => {});\n');
+    g(r, 'add', '.');
+    g(r, 'commit', '-q', '-m', 'init');
+    return r;
+  };
+  const be = mkRepo('shop', 'tests/be.test.js');
+  const ui = mkRepo('shop.web', 'src/ui.spec.ts');
+  const beWt = path.join(mr, 'be-wt');
+  const uiWt = path.join(mr, 'ui-wt');
+  const otherItemWt = path.join(mr, 'other-wt');
+  g(be, 'worktree', 'add', '-q', '-b', 'feature/902-x', beWt);
+  g(ui, 'worktree', 'add', '-q', '-b', 'feature/902-x', uiWt);
+  g(be, 'worktree', 'add', '-q', '-b', 'feature/903-other', otherItemWt);
+
+  const itemA = path.join(mr, 'shop-research', '902-x');
+  const itemB = path.join(mr, 'shop-research', '903-other');
+  fs.mkdirSync(itemA, { recursive: true });
+  fs.mkdirSync(itemB, { recursive: true });
+  fs.writeFileSync(path.join(itemA, 'plan.md'), '---\nitem_id: 902\nphase: commit\n---\n# Plan\n');
+  fs.writeFileSync(path.join(itemB, 'plan.md'), '---\nitem_id: 903\nphase: commit\n---\n# Plan\n');
+
+  assert.strictEqual(stateRun(['init', '--id', '902', '--type', 'task', '--item-dir', itemA], beWt).status, 0);
+  assert.strictEqual(stateRun(['bind-repo', uiWt], beWt).status, 0);
+  assert.strictEqual(stateRun(['init', '--id', '903', '--type', 'task', '--item-dir', itemB], otherItemWt).status, 0);
+
+  const beTest = path.join(beWt, 'tests', 'be.test.js');
+  const uiTest = path.join(uiWt, 'src', 'ui.spec.ts');
+  const beOrig = fs.readFileSync(beTest, 'utf8');
+  const uiOrig = fs.readFileSync(uiTest, 'utf8');
+  assert.strictEqual(stateRun(['lock-tests', 'tests/be.test.js'], beWt).status, 0);
+  assert.strictEqual(stateRun(['lock-tests', '--repo', uiWt, 'src/ui.spec.ts'], beWt).status, 0);
+
+  // Modified locked test in secondary bound checkout (uiWt): both git -C <uiWt> commit and git commit from beWt are denied
+  fs.writeFileSync(uiTest, 'test("weakened", () => {});\n');
+  assert.strictEqual(run('gate-bash.js', bash(`git -C "${uiWt}" commit -m x`, undefined, beWt)).decision, 'deny');
+  assert.strictEqual(run('gate-bash.js', bash('git commit -m x', undefined, beWt)).decision, 'deny');
+  fs.writeFileSync(uiTest, uiOrig);
+  assert.strictEqual(run('gate-bash.js', bash(`git -C "${uiWt}" commit -m x`, undefined, beWt)).decision, 'ask');
+  assert.strictEqual(run('gate-bash.js', bash('git commit -m x', undefined, beWt)).decision, 'ask');
+
+  // Modified locked test in beWt: cd <beWt> && git commit and git -C <beWt> commit from unbound main are denied,
+  // while committing in an unrelated item's worktree is NOT denied
+  fs.writeFileSync(beTest, 'test("weakened", () => {});\n');
+  assert.strictEqual(run('gate-bash.js', bash(`cd "${beWt}" && git commit -m x`, undefined, be)).decision, 'deny');
+  assert.strictEqual(run('gate-bash.js', bash(`git -C "${beWt}" commit -m x`, undefined, be)).decision, 'deny');
+  assert.strictEqual(run('gate-bash.js', bash(`cd "${beWt}" && git commit -C HEAD`, undefined, be)).decision, 'deny');
+  assert.strictEqual(run('gate-bash.js', bash('git -C .. -C be-wt commit -m x', undefined, be)).decision, 'deny');
+  assert.strictEqual(run('gate-bash.js', bash(`cd -- "${beWt}" && git commit -m x`, undefined, be)).decision, 'deny');
+  assert.strictEqual(run('gate-bash.js', bash(`Set-Location -Path "${beWt}"; git commit -m x`, undefined, be, 'PowerShell')).decision, 'deny');
+  assert.strictEqual(run('gate-bash.js', bash(`cd "${beWt}" && cd /tmp && cd - && git commit -m x`, undefined, be)).decision, 'deny');
+  assert.strictEqual(run('gate-bash.js', bash(`bash -c "cd '${beWt}' && git commit -m x"`, undefined, be)).decision, 'deny');
+  assert.strictEqual(run('gate-bash.js', bash('git commit -m x', undefined, otherItemWt)).decision, 'ask');
+  assert.strictEqual(run('gate-bash.js', bash(`git -C "${otherItemWt}" commit -m x`, undefined, be)).decision, 'ask');
 });
 
 // ---------- plugin layout ----------
@@ -1228,7 +1316,7 @@ test('multi-repo docs: agents, pipeline and pr skill know about several repos; e
   assert.match(rd('agents', 'test-runner.md'), /^repos:$/m);
   assert.match(rd('agents', 'test-runner.md'), /test_cmd/);
   assert.match(rd('agents', 'test-author.md'), /test_filter_hint/);
-  assert.match(rd('skills', 'deliver', 'references', 'pipeline.md'), /## 3a\. Bind the other repos/);
+  assert.match(rd('skills', 'deliver', 'references', 'step-3a-multi-repo.md'), /## 3a\. Bind the other repos/);
   assert.match(rd('skills', 'pr', 'SKILL.md'), /dw-state\.js" repos/);
   assert.match(rd('templates', 'item', 'plan.md'), /^repos: /m);
   const ex = JSON.parse(rd('templates', 'repo', 'dw-repos.example.json'));
@@ -1348,8 +1436,8 @@ test('docs: bound-repo shell rule has one home and the skills point to it; pipel
   for (const f of [['skills', 'commit', 'SKILL.md'], ['skills', 'pr', 'SKILL.md'], ['skills', 'pr-sweep', 'SKILL.md'], ['skills', 'resume', 'SKILL.md']]) {
     assert.match(rd(...f), /Running commands in a bound repo/, f.join('/'));
   }
-  assert.match(rd('skills', 'deliver', 'references', 'pipeline.md'), /that repo's `path`, `base`/);
-  assert.match(rd('skills', 'deliver', 'references', 'pipeline.md'), /not in `repos:` needs a plan\.md edit and a new gate-1 approval/);
+  assert.match(rd('skills', 'deliver', 'references', 'step-3a-multi-repo.md'), /that repo's `path`, `base`/);
+  assert.match(rd('skills', 'deliver', 'references', 'step-1-3-design-plan.md'), /not in `repos:` needs a plan\.md edit and a new gate-1 approval/);
 });
 
 // ---------- real paths: a short 8.3 name, junction or symlink must not change a decision ----------
