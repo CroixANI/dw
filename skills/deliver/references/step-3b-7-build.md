@@ -3,6 +3,7 @@
 `S` = `node "${CLAUDE_PLUGIN_ROOT}/scripts/dw-state.js"` (run from inside the worktree once it exists).
 
 ## 3b. Complexity estimate (cheap, once per iteration)
+- If `<item>/estimate.json` already exists with `"iteration": <N>` matching the current iteration (e.g. after `/clear` + `/dw:resume` at Context reset point 1), skip `3b` and proceed straight to step 4 (`tests` or `implement`).
 - Right after `S set-phase approved`: agent `complexity-estimator` with absolute `plan.md`, `spec.md` (+ `outcomes.md`, `history.md` if present) and the worktree path. It returns JSON only.
 - Write it to `<item>/estimate.json` as `{"iteration": <N>, "estimated_at": "<ISO>", ...the JSON...}`. A new iteration first archives the old one: `cp <item>/estimate.json <item>/estimate-iter<N-1>.json` (never `mv`).
 - **Not enough information:** when the JSON has `insufficient_info: true` or `confidence: low`, ask the user once with `AskUserQuestion` (header "Complexity") to pick the size: options XS / S / M / L (XL via "Other"), each with its one-line definition from the agent file, the estimator's guess first and marked "(Recommended)". Store the user's pick as `size` and add `"size_source": "user"` (otherwise `"size_source": "estimator"`). One question, no follow-ups.
@@ -29,5 +30,5 @@
 
 ## 7. Verify — the pre-commit test run (once)
 - `S set-phase verify`. Agent `test-runner`: `plan`, `item_dir`, `run` (`verify-<n>`: 1 for the first run, +1 per re-run) and `repos` = the `S repos` entries that have changes (`repo, path, base, build_cmd, test_cmd, test_filter_hint, lint_cmd, format_cmd`). It builds, tests and lint-checks each repo, writes the full contract to `<item>/runs/verify-<n>.md` and returns only the short status (result, counts per repo, `report:` path).
-- FAIL: `S bump-fix-cycles`; if the result is > 2 → stop and escalate (read both `runs/verify-*.md` reports only now; your hypothesis, options). Else one implementer call per failing repo with `failures_file: <item>/runs/verify-<n>.md` and that repo's name; do not read or retell the failures yourself. Then test-runner again. One test-runner run bumps the counter at most once, however many repos failed.
-- ERROR (build/infra) is not a fix cycle: report it to the user.
+- FAIL: `S bump-fix-cycles`; if the result is > 2 → stop and escalate (read the `runs/verify-*.md` reports only now; your hypothesis, options). Else one implementer call per failing repo with `failures_file: <item>/runs/verify-<n>.md` and that repo's name; do not read or retell the failures yourself → `S verify-locks` → test-runner again. One test-runner run bumps the counter at most once, however many repos failed.
+- ERROR (build/infra) is not a fix cycle: read the report if needed and report it to the user.

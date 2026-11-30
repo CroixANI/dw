@@ -5,10 +5,11 @@
 ## 9. Commit (gate 2)
 - `S set-phase commit`, then `/dw:commit` once per repo with changes (gate 2 fires per commit). Present: files, test-runner line, review verdict, commit message.
 - After the commits succeed: `S release-locks` (covers bound repos; a repo whose tests are not committed yet is listed as `pending` and keeps its lock). The locked tests are now in history unchanged, so later test changes (PR review) are ordinary, visible diff. It refuses (harmlessly) if a locked test is uncommitted or changed.
+- Right after `S release-locks` succeeds: `S set-phase pr` so `plan.md` on disk already records `phase: pr` if the user clears and resumes.
 - **Context reset point 2:** before step 10, tell the user in one line: "Committed. Recommended: `/clear`, then `/dw:resume <id>` for the PR." Then continue unless the user clears.
 
 ## 10. PR (gate 3)
-- `S set-phase pr`, then `/dw:pr` (single or stacked per plan.md `## PR split`; with several repos one PR or stack per repo, each against its own repo and base branch, cross-linked: you open the primary repo's PR first, then the other, then `gh pr edit` the first body to add the sibling link; `/dw:pr` runs once per repo). Store the primary repo's PR URL in plan.md `pr:`, every PR in `prs:`, and append each to the current iteration's `PRs:` in history.md.
+- `S set-phase pr` (if not already `pr`), then `/dw:pr` (single or stacked per plan.md `## PR split`; with several repos one PR or stack per repo, each against its own repo and base branch, cross-linked: you open the primary repo's PR first, then the other, then `gh pr edit` the first body to add the sibling link; `/dw:pr` runs once per repo). Store the primary repo's PR URL in plan.md `pr:`, every PR in `prs:`, and append each to the current iteration's `PRs:` in history.md.
 - No issue comment: `Closes #<n>` in the PR body is the only linkage (none for a local item).
 
 ## 11. After the PR

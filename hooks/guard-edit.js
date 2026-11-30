@@ -19,15 +19,6 @@ const agent = c.agentName(input);
 const findings = [];
 const deny = (reason) => findings.push({ decision: 'deny', reason: '[dw guard] ' + reason });
 
-// 0. Repo profiles (dw-repos.json, <repo>/.claude/dw.json) decide test files, test commands and base branches: the user approves each change.
-if (/(^|\/)dw-repos\.json$/i.test(abs) || /(^|\/)\.claude\/dw\.json$/i.test(abs)) {
-  findings.push({
-    decision: 'ask',
-    reason: '[dw guard] ' + path.basename(abs) + ' sets test files, test commands and base branches for the repo. Approve only if you intended that change.',
-  });
-  c.emit(findings);
-}
-
 // 1. Never hand-edit anything inside a .git directory (dw state lives there: item.json, tests-locked.json).
 if (/(^|\/)\.git(\/|$)/.test(abs)) {
   deny(
@@ -40,11 +31,20 @@ if (/(^|\/)\.git(\/|$)/.test(abs)) {
 // 1a. test-runner has Write only for its report in <item>/runs/; it never edits code, tests or anything else.
 if (agent === 'test-runner') {
   const own = c.activeItem(cwd);
-  const runsDir = own && own.item.item_dir ? path.join(c.real(own.item.item_dir), 'runs') : '';
+  const runsDir = own && own.item.item_dir ? c.norm(path.join(c.real(own.item.item_dir), 'runs')) : '';
   if (!runsDir || !c.isInside(abs, runsDir) || c.same(abs, runsDir)) {
     deny(`test-runner writes only its report under <item>/runs/ (${runsDir || 'no bound item'}); ${abs} is outside. It never fixes anything.`);
     c.emit(findings);
   }
+}
+
+// 1b. Repo profiles (dw-repos.json, <repo>/.claude/dw.json) decide test files, test commands and base branches: the user approves each change.
+if (/(^|\/)dw-repos\.json$/i.test(abs) || /(^|\/)\.claude\/dw\.json$/i.test(abs)) {
+  findings.push({
+    decision: 'ask',
+    reason: '[dw guard] ' + path.basename(abs) + ' sets test files, test commands and base branches for the repo. Approve only if you intended that change.',
+  });
+  c.emit(findings);
 }
 
 // Files changed on this branch vs the base branch, plus uncommitted/untracked changes.

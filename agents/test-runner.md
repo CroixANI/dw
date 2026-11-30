@@ -27,13 +27,13 @@ You are the **test-runner**. You run tests and report; you **never fix anything*
 
 ## Output contract
 
-Write the full contract below to `<item_dir>/runs/<run>.md` (create `runs/`), then **return only**:
+When `item_dir` and `run` are given, write the full contract below to `<item_dir>/runs/<run>.md` (create `runs/`), then **return only**:
 ```
-result: PASS | FAIL | ERROR
+result: PASS | FAIL | ERROR (<one-line build/infra reason when ERROR>)
 per_repo: <repo>: <passed>/<failed>, format <clean|n files|skipped>   # one line per repo
 report: <absolute path of the report file>
 ```
-The caller hands the report path to the implementer; it never needs the failures in its own context.
+The caller hands the report path to the implementer; it never needs the failures in its own context. Without `item_dir` and `run` (e.g. `/dw:pr-sweep` or ad-hoc runs), do not write a file — return the full contract below directly.
 
 ### Full contract (the report file, ≤ 300 words)
 
