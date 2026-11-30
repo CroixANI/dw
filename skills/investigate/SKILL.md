@@ -1,6 +1,6 @@
 ---
 name: investigate
-description: Investigate a bug (GitHub issue or local item) - download and extract its attachments, analyze logs and traces in subagents, research the code, and write outcomes.md with root cause, fix options and evidence. No code changes, no issue writes. Use for "investigate bug <id>" or after /dw:start routes a bug.
+description: 'Investigate a bug (issue or local item) into outcomes.md (root cause, fix options, evidence); no code changes, no issue writes. Use for "investigate", "investigate bug <id>", or after /dw:start routes a bug.'
 argument-hint: <id>
 ---
 

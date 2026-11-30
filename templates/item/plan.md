@@ -34,6 +34,7 @@ Test mode: **{{test-first|code-first}}** — {{why: bug repro / acceptance crite
   - {{repo}}: `{{test_cmd from the repo profile, narrowed with test_filter_hint}}`
   - Lint/format: `{{lint_cmd}}`, `{{format_cmd}}` (check mode, changed files)
   - New/locked tests: {{test id — criterion}}
+  - Manual check (when visible behaviour changes; automated specs do not prove it): {{flow to click through}} | none
 - Build: `{{build_cmd from the repo profile}}` (or "n/a")
 
 ## PR split

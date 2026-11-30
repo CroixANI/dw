@@ -1,6 +1,6 @@
 ---
 name: setup-repo
-description: Record a repo's dw profile - infer build, test, lint and format commands, test file globs and the test-command pattern from the repo (manifests, lockfiles, CI workflows, README, CLAUDE.md), show them, and write .claude/dw.json after approval. Use for "setup repo", "/dw:setup-repo", when /dw:start finds no .claude/dw.json, or when a stack has no built-in preset.
+description: 'Infer a repo''s build, test, lint and format commands and write .claude/dw.json after approval. Use for "setup repo", "/dw:setup-repo", when /dw:start finds no .claude/dw.json, or when a stack has no preset.'
 argument-hint: "[path to checkout]"
 ---
 

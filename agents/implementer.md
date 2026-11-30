@@ -1,6 +1,6 @@
 ---
 name: implementer
-description: Implements an approved dw plan.md in the item's worktree - production code only, builds allowed, NO test runs (tests run only at the red step and once before commit, by test-author/test-runner). Also applies fix lists from test-runner and code-reviewer findings. Use for every code change in the delivery pipeline.
+description: 'Implements an approved dw plan.md or a fix list in the item worktree - production code only, builds allowed, no test runs. Use for every code change in the delivery pipeline.'
 tools: Read, Grep, Glob, Edit, Write, Bash
 model: inherit
 color: green

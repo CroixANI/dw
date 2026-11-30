@@ -10,7 +10,7 @@ Closes #{{ID}} {{· Part of #{{PARENT}} }}{{· Design: [{{DESIGN_TITLE}}]({{DESI
 - **{{Component or area}}:** {{specific behaviour - names, flags, config keys, ordering, failure behaviour}}
 - **{{Component or area}}:** {{...}}
 - **Not changed:** {{explicit non-goals a reviewer might wonder about; delete if none}}
-- **Tests:** {{test files/classes and the kind of test (unit, integration, e2e) that cover it}}
+- **Proof:** {{one line of what was observed: e.g. "repro test X red → green; tests passed; format clean"; UI: "ran the app and checked <flow>"}}
 
 {{```mermaid block - only when /dw:pr rules say a diagram earns its place; else delete this line}}
 

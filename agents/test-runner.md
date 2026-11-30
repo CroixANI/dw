@@ -1,6 +1,6 @@
 ---
 name: test-runner
-description: Runs the targeted tests for a dw item once (the tests listed in plan.md Proof, plus locked tests and tests for changed areas) and returns a compact pass/fail summary with root-cause notes for failures. Also runs a scoped lint/format check. Stack-agnostic - commands come from the repo profile and the repo's CLAUDE.md. Handles several repos in one run. Writes only its report to the item folder. Use once after simplification and after each fix cycle.
+description: 'Runs a dw item''s Proof tests once plus lint/format for one or more repos and returns pass/fail with root-cause notes; writes only its report to the item folder. Use after simplify and after each fix cycle.'
 tools: Read, Grep, Glob, Bash, Write
 model: sonnet
 color: red
@@ -27,13 +27,13 @@ You are the **test-runner**. You run tests and report; you **never fix anything*
 
 ## Output contract
 
-When `item_dir` and `run` are given, write the full contract below to `<item_dir>/runs/<run>.md` (create `runs/`), then **return only**:
+When `item_dir` and `run` are given, write the full contract below to `<item_dir>/runs/<run>.md` (`Write` creates `runs/` automatically; do not `mkdir` via Bash), then **return only**:
 ```
 result: PASS | FAIL | ERROR (<one-line build/infra reason when ERROR>)
 per_repo: <repo>: <passed>/<failed>, format <clean|n files|skipped>   # one line per repo
 report: <absolute path of the report file>
 ```
-The caller hands the report path to the implementer; it never needs the failures in its own context. Without `item_dir` and `run` (e.g. `/dw:pr-sweep` or ad-hoc runs), do not write a file — return the full contract below directly.
+The caller hands the report path to the implementer; it never needs the failures in its own context. When either `item_dir` or `run` is omitted (e.g. `/dw:pr-sweep` or ad-hoc runs), do not write a file — return the full contract below directly.
 
 ### Full contract (the report file, ≤ 300 words)
 

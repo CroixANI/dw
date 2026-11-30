@@ -1,6 +1,6 @@
 ---
 name: worktree
-description: How to set up isolation for a dw item before any code edit - ask the user for worktree + branch or branch only, then create it with plain git (branch from branch_template, folder under worktree_root, copy_untracked files), bind it, and close it after the merge. Use whenever the dw workflow is about to start editing code for an item, or the user asks to open/switch/close an item worktree.
+description: 'Set up the worktree or branch for a dw item before any code edit (asks which). Use whenever dw is about to edit code for an item, or to open, switch or close an item worktree.'
 user-invocable: false
 ---
 

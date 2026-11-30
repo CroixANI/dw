@@ -1,6 +1,6 @@
 ---
 name: status
-description: Show where the current dw work item stands - item, worktree, branch, plan.md phase, test mode, locked tests, fix cycles and PR. Use for "dw status", "where are we", or before deciding the next pipeline step.
+description: 'Show where the current dw item stands - phase, worktree, test lock, fix cycles, PR. Use for "dw status", "where are we", or before deciding the next pipeline step.'
 ---
 
 # /dw:status

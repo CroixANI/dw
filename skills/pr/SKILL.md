@@ -1,6 +1,6 @@
 ---
 name: pr
-description: 'Push the dw item''s branch and open or update its GitHub pull request (or a gh stack of PRs) - "<Area>: summary" title, "Closes #<n>" header and Why/What body with an optional mermaid diagram. Push and PR are gated by hooks. Use for "create PR", "open PR", "submit stack", or the PR step of /dw:deliver.'
+description: 'Push the dw item''s branch and open or update its pull request or gh stack; push and PR are gated by hooks. Use for "create PR", "open PR", "submit stack", or the PR step of /dw:deliver.'
 argument-hint: "[--draft] [--stack]"
 ---
 
@@ -12,12 +12,13 @@ Repo and base per checkout: `gh_repo` and `base` from `node "${CLAUDE_PLUGIN_ROO
 2. **Body** from `${CLAUDE_PLUGIN_ROOT}/templates/git/pr-body.md`, written to the scratchpad (not the repo). Match the style of recent merged PRs in the repo if there are any (`gh pr list --state merged --limit 3`).
    - **Sources:** `spec.md` (`## Source`: issue URL, parent, links; `## Decisions`: motivation), `plan.md` (scope, Proof, `## Deviations`), `git diff origin/<base>...HEAD --stat` plus a skim of the diff for concrete names. If the parent or design links are missing from spec.md, ask the `researcher` agent for one read-only lookup. Never invent links.
    - **Header line:** `Closes #<n>` for a GitHub item (GitHub links and closes the issue on merge; use `Refs #<n>` when this PR is only one of several for the issue), then parent issue and design-note links (drop segments that do not exist). Local item: no issue line.
-   - **Why** (before What): one short paragraph - problem today, risk or invariant, why now. Not bullets.
-   - **What:** bullets that lead with a bold component and are concrete (identifiers, flag/config names, ordering, failure behaviour). Add `Not changed:` when a reviewer might wonder, and a `Tests:` bullet naming the test files/classes and their level. Describe the final state of the branch, not the history of the work. Length scales with the change: a small fix is a short Why plus 2-3 bullets. No files-changed list, no separate test-plan checklist.
+   - **Title** uses `<Area>: <summary>`; the summary says why it matters, not what was touched: `BAD Routing: add fallback branch to RouteResolver` · `GOOD Routing: calls no longer drop when the preferred queue is full`.
+   - **Why** (before What): one short paragraph - start from the problem in plain words, then the risk or invariant, then why now. Not bullets, and never an inventory of edits: `BAD "Added a fallback branch in RouteResolver and a new flag EnableQueueFallback."` · `GOOD "When the preferred queue was full, the call was dropped instead of going to the next one, with no log entry. Agents saw missed calls."`
+   - **What:** bullets that lead with a bold component and are concrete (identifiers, flag/config names, ordering, failure behaviour). Add `Not changed:` when a reviewer might wonder, and a `Proof:` bullet: one line of what was **observed in this run** (repro test red → green, test-runner result per repo, format/lint, a manual UI check), never "should work". Sources: the test-author contract, `runs/verify-*.md`, plan.md Proof. Each What bullet answers "what must a reviewer check here", not "what did I edit". Describe the final state of the branch, not the history of the work. Length scales with the change: a small fix is a short Why plus 2-3 bullets. No files-changed list, no separate test-plan checklist.
    - **Mermaid diagram** at the end of What, no caption, only if the change has a routing/decision (flag, switch, per-type branch), several stores/services/components interacting, a changed sequence/lifecycle, or a state machine. Skip it for refactors, renames, test-only, config-only and single-function fixes. `flowchart LR` (or `sequenceDiagram` / `stateDiagram-v2`), at most ~10 nodes, only components that exist in the diff. Quote every label (`A["text"]`), use `<br/>` for line breaks, no parentheses/brackets/colons outside quotes. If `mmdc` is installed, parse-check it.
    - **Footer:** `🤖 Generated with [Claude Code](https://claude.com/claude-code)`.
    - On a body edit, regenerate the whole body from the same sources instead of patching it.
-3. **Gate 3.** Show title + body summary + whether a diagram is included + commit list (≤ 8 lines). Then:
+3. **Gate 3.** First re-read title, body and any attachment for secrets and private data (tokens, keys, connection strings, internal URLs, customer or personal data); remove them. Then show title + body summary + whether a diagram is included + commit list (≤ 8 lines). Then:
    - `git push -u origin <branch>`
    - new: `gh pr create --repo <gh_repo> --base <base> --head <branch> --title "<Area>: <summary>" --body-file <tmp> [--draft]`
    - existing: `gh pr edit <n> --repo <gh_repo> --body-file <tmp>` only if the description must change.

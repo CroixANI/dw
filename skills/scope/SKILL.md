@@ -1,6 +1,6 @@
 ---
 name: scope
-description: Scope a feature (GitHub issue or local item) before implementation - research affected modules and existing patterns, judge size, write outcomes.md, and offer a design note when large, sub-issues when multi-step, or /dw:deliver when it is a single task. Use for "scope <id>" or after /dw:start routes a feature.
+description: 'Scope a feature (issue or local item) into outcomes.md before implementation. Use for "scope <id>" or after /dw:start routes a feature.'
 argument-hint: <id>
 ---
 

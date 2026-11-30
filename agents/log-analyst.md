@@ -1,6 +1,6 @@
 ---
 name: log-analyst
-description: Analyzes logs and OpenTelemetry traces (JSON/NDJSON log exports, Jaeger/Tempo/OTLP trace JSON, plain service logs) for a bug investigation. Use when an issue has log or trace attachments. Returns a compact timeline, anomalies and suspect code locations; writes the full analysis to the item folder.
+description: 'Analyzes log and trace attachments (JSON/NDJSON logs, Jaeger/Tempo/OTLP, service logs) for a bug; returns a compact timeline and suspect code, full analysis goes to the item folder.'
 tools: Read, Grep, Glob, Bash, Write
 model: sonnet
 color: orange

@@ -1,6 +1,6 @@
 ---
 name: resume
-description: Resume a dw work item in a new session - finds the item's worktree and plan.md, enters the worktree and continues the pipeline from the recorded phase. Use for "resume <id>", "continue <id>", or when the SessionStart context says this worktree has an active dw item.
+description: 'Resume a dw item in a new session from its plan.md phase. Use for "resume <id>", "continue <id>", or when the SessionStart context says this worktree has an active dw item.'
 argument-hint: <id>
 ---
 

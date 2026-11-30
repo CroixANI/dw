@@ -1822,3 +1822,52 @@ test('dw-usage: archived items stay on the dashboard and refresh writes usage-da
   assert.ok(!fs.existsSync(path.join(root, 'archive', 'usage-dashboard.html')));
   assert.match(fs.readFileSync(path.join(root, 'usage-dashboard.html'), 'utf8'), /#88/);
 });
+
+// ---------- short descriptions, review budget, PR Proof, and release manifests ----------
+test('0.2.0+: short descriptions, review budget, PR Proof/secrets check, and release versions', () => {
+  const skillDirs = fs.readdirSync(path.join(ROOT, 'skills'), { withFileTypes: true }).filter((d) => d.isDirectory());
+  const skillFiles = skillDirs.map((d) => path.join(ROOT, 'skills', d.name, 'SKILL.md'));
+  const agentFiles = fs.readdirSync(path.join(ROOT, 'agents')).filter((f) => f.endsWith('.md')).map((f) => path.join(ROOT, 'agents', f));
+  const allFiles = [...skillFiles, ...agentFiles];
+  assert.strictEqual(allFiles.length, 24);
+
+  let totalBytes = 0;
+  let allDescs = '';
+  for (const f of allFiles) {
+    const content = fs.readFileSync(f, 'utf8');
+    const m = content.match(/^description:.*$/m);
+    assert.ok(m, `missing description in ${f}`);
+    totalBytes += Buffer.byteLength(m[0] + '\n', 'utf8');
+    allDescs += m[0] + '\n';
+  }
+  assert.ok(totalBytes < 5500, `descriptions too long: ${totalBytes} bytes`);
+  for (const trigger of ['investigate', 'sweep PR', 'address review comments', 'fix failing checks', 'start', 'work on']) {
+    assert.ok(allDescs.includes(trigger), `missing routing trigger: ${trigger}`);
+  }
+
+  const step8 = fs.readFileSync(path.join(ROOT, 'skills', 'deliver', 'references', 'step-8-review.md'), 'utf8');
+  const reviewer = fs.readFileSync(path.join(ROOT, 'agents', 'code-reviewer.md'), 'utf8');
+  for (const [name, text] of [['step-8-review.md', step8], ['code-reviewer.md', reviewer]]) {
+    for (const token of ['verdict:', 'base_sha', 'fix_files', 'runs/review-ledger.md']) {
+      assert.ok(text.includes(token), `${name} missing ${token}`);
+    }
+  }
+
+  const prSkill = fs.readFileSync(path.join(ROOT, 'skills', 'pr', 'SKILL.md'), 'utf8');
+  const prBody = fs.readFileSync(path.join(ROOT, 'templates', 'git', 'pr-body.md'), 'utf8');
+  const planTmpl = fs.readFileSync(path.join(ROOT, 'templates', 'item', 'plan.md'), 'utf8');
+  assert.ok(prSkill.includes('Proof:'));
+  assert.ok(!prSkill.includes('`Tests:`'));
+  assert.match(prSkill, /Gate 3\..*secrets/i);
+  assert.ok(prBody.includes('**Proof:**'));
+  assert.ok(!prBody.includes('**Tests:**'));
+  assert.ok(planTmpl.includes('Manual check'));
+
+  const pkgVer = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
+  const pluginVer = JSON.parse(fs.readFileSync(path.join(ROOT, '.claude-plugin', 'plugin.json'), 'utf8')).version;
+  const marketVer = JSON.parse(fs.readFileSync(path.join(ROOT, '.claude-plugin', 'marketplace.json'), 'utf8')).plugins[0].version;
+  assert.strictEqual(pkgVer, pluginVer);
+  assert.strictEqual(pkgVer, marketVer);
+  assert.notStrictEqual(pkgVer, '0.1.0');
+  assert.match(fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8'), new RegExp(`^## ${pkgVer.replace(/\./g, '\\.')}\\b`, 'm'));
+});

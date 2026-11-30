@@ -5,7 +5,7 @@
 ## 9. Commit (gate 2)
 - `S set-phase commit`, then `/dw:commit` once per repo with changes (gate 2 fires per commit). Present: files, test-runner line, review verdict, commit message.
 - After the commits succeed: `S release-locks` (covers bound repos; a repo whose tests are not committed yet is listed as `pending` and keeps its lock). The locked tests are now in history unchanged, so later test changes (PR review) are ordinary, visible diff. It refuses (harmlessly) if a locked test is uncommitted or changed.
-- Right after `S release-locks` succeeds: `S set-phase pr` so `plan.md` on disk already records `phase: pr` if the user clears and resumes.
+- After the commits (and `S release-locks`) succeed: `S set-phase pr` so `plan.md` on disk already records `phase: pr` if the user clears and resumes.
 - **Context reset point 2:** before step 10, tell the user in one line: "Committed. Recommended: `/clear`, then `/dw:resume <id>` for the PR." Then continue unless the user clears.
 
 ## 10. PR (gate 3)
