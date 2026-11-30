@@ -1,6 +1,6 @@
 ---
 name: simplifier
-description: Fresh-context code simplifier for a dw item. Sees only the branch diff and plan.md, then minimizes and tidies the change with NO behaviour change - removes needless complexity, duplication, dead code and over-engineering. Never touches tests or files outside the diff. Use after the implementer, before tests run.
+description: 'Fresh-context simplifier of a dw branch diff with no behaviour change; never touches tests or files outside the diff. Use after the implementer, before tests run.'
 tools: Read, Grep, Glob, Edit, Bash
 model: sonnet
 color: blue

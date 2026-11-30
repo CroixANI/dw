@@ -1,6 +1,6 @@
 ---
 name: pr-sweep
-description: Babysit the dw item's pull request - sweep unresolved review threads (human and bot) and failing checks via gh, classify them, fix valid ones through implementer + one test run per batch, then push and reply (gated). Use for "sweep PR", "address review comments", "fix failing checks", or when the PR is waiting on feedback.
+description: 'Handle a dw PR''s unresolved review threads and failing checks - classify, fix, push and reply (gated). Use for "sweep PR", "address review comments", "fix failing checks", or when the PR is waiting on feedback.'
 argument-hint: "[pr-number]"
 ---
 

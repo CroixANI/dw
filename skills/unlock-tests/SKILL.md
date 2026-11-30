@@ -1,6 +1,6 @@
 ---
 name: unlock-tests
-description: Remove the dw test lock from the current item's failing tests when a test itself is wrong, recording the reason in plan.md. The unlock is gated by a hook that asks the user. Use only when the user says the test is wrong, or for "/dw:unlock-tests".
+description: 'Remove the dw test lock when a locked test itself is wrong, recording the reason in plan.md; gated. Use only when the user says the test is wrong, or for "/dw:unlock-tests".'
 argument-hint: "<reason>"
 disable-model-invocation: true
 ---

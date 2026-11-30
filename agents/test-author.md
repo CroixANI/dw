@@ -1,6 +1,6 @@
 ---
 name: test-author
-description: Writes tests for a dw work item from plan.md - failing repro/acceptance tests BEFORE implementation (test-first), or tests for finished code (code-first, after the simplifier). Runs only the tests it wrote, once, to prove they fail (or pass) for the expected reason. Stack-agnostic - follows the repo's own test conventions. Edits test files only.
+description: 'Writes failing tests before implementation (test-first) or tests for finished code (code-first) from plan.md; runs only its own tests once; edits test files only.'
 tools: Read, Grep, Glob, Edit, Write, Bash
 model: sonnet
 color: yellow

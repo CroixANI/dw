@@ -1,6 +1,6 @@
 ---
 name: grill
-description: Grill the user on a solution design until shared understanding - builds a design tree, asks the whole frontier each round as numbered questions with recommended answers, looks up facts via subagents, and records settled decisions in spec.md. Use for "grill me", "/grill", stress-testing a plan or idea, and automatically in the dw feature/task design stage before plan.md.
+description: 'Design interview that grills the user until shared understanding and records decisions in spec.md. Use for "grill me", "/grill", stress-testing a plan or idea, and in the dw design stage before plan.md.'
 argument-hint: "[item id | path to plan/idea | free text]"
 ---
 

@@ -1,6 +1,6 @@
 ---
 name: complexity-estimator
-description: Cheap, read-only complexity estimate for a dw item, made from the approved plan.md and spec.md BEFORE any code is written. Returns a size class (XS-XL), measurable drivers and ambiguity flags as JSON. Used by /dw:deliver right after plan approval so /dw:usage can later compare estimated vs actual cost.
+description: 'Read-only size estimate (XS-XL, drivers, ambiguity flags) as JSON from the approved plan.md and spec.md, before any code. Called by /dw:deliver right after plan approval.'
 tools: Read, Grep, Glob
 model: haiku
 color: yellow

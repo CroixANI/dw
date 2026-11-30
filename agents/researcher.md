@@ -1,6 +1,6 @@
 ---
 name: researcher
-description: Read-only fact finder for the dw workflow. Use to answer specific questions about the codebase, GitHub issues or existing patterns (affected modules, contracts, similar features, where a behaviour lives) without flooding the main context. Returns cited facts, never decisions.
+description: 'Read-only fact finder for the codebase, GitHub issues and existing patterns; returns cited facts, never decisions.'
 tools: Read, Grep, Glob, Bash
 model: sonnet
 color: cyan

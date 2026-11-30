@@ -1,6 +1,6 @@
 ---
 name: github-conventions
-description: GitHub facts for the dw workflow - reading issues, sub-issues and attachments, creating and editing issues and sub-issues, type labels, linking issues to commits and PRs - with the known gotchas. Use whenever a dw skill reads from or writes to GitHub issues.
+description: 'GitHub facts and gotchas for dw (issues, sub-issues, attachments, type labels, linking to commits and PRs). Use whenever a dw skill reads from or writes to GitHub issues.'
 user-invocable: false
 ---
 

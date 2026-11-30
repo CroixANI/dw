@@ -1,6 +1,6 @@
 ---
 name: start
-description: Start work on a GitHub issue (number, #number or URL) or a free-text idea - reads the issue (or creates one, or a local item), creates the local item folder with spec.md (Source section), and routes by type - bug to investigation, feature to scoping, epic to splitting, task to delivery. Use when the user says "start", "work on", "pick up" or pastes an issue.
+description: 'Start work on a GitHub issue (number or URL) or a free-text idea - creates the item folder and spec.md, then routes by type. Use when the user says "start", "work on", "pick up" or pastes an issue.'
 argument-hint: <issue number | #number | issue url | free text>
 ---
 

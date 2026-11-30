@@ -1,6 +1,6 @@
 ---
 name: commit
-description: Create a scoped, traceable commit for the current dw item ("<summary> (#<n>)" subject) after tests and review. The commit itself is gated by a hook that asks the user. Use for "commit", "create commit", or the commit step of /dw:deliver.
+description: 'Scoped commit for the current dw item (<summary> (#<n>)) after tests and review; gated by a hook. Use for "commit", "create commit", or the commit step of /dw:deliver.'
 argument-hint: "[short summary override]"
 ---
 

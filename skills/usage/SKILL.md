@@ -1,6 +1,6 @@
 ---
 name: usage
-description: Collect (refreshed automatically at session end by a hook) token and estimated-dollar usage of a dw work item (main session plus all subagents) from Claude Code transcripts into usage.json and usage.md in the item folder, and refresh usage-dashboard.html and usage-help.html in the research root. Use for "usage stats", "what did this item cost", "collect usage", or after the PR is merged.
+description: 'Token and estimated-dollar usage of a dw item into usage.md/json plus the dashboard. Use for "usage stats", "what did this item cost", "collect usage", or after the PR is merged.'
 ---
 
 # /dw:usage

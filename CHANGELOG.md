@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.0 — 2026-11-30
+
+- Usage stats v2: stages, thresholds, help page, session claims, sticky skill attribution.
+- Cleanup archives the item folder (`dw-state.js archive`).
+- Smaller orchestrator context: `/clear` + `/dw:resume` recommended after planning and after the commit; test-runner writes its report to `<item>/runs/`; per-step deliver reference files; code-reviewer runs on opus; SubagentStop hook removed.
+- Shorter skill/agent descriptions; review budget (no verdict = not reviewed, scoped re-review, ledger file); PR "Proof" line and secrets check before gate 3.
+
 ## 0.1.0 — 2026-11-11
 Initial public release, derived from a private workflow plugin.
 

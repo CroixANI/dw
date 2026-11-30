@@ -1,6 +1,6 @@
 ---
 name: split
-description: Split an epic (GitHub issue or local item) into child items - research scope, draft children (title, description, expected outcome), get approval, then create them as GitHub sub-issues (or a task list) linked to the parent. Use for "split <id>" or after /dw:start routes an epic.
+description: 'Split an epic (issue or local item) into child items after the user approves the draft. Use for "split <id>" or after /dw:start routes an epic.'
 argument-hint: <id>
 ---
 
