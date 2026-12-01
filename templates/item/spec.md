@@ -9,6 +9,7 @@ status: draft            # draft | agreed (user confirmed shared understanding)
 - **Type:** {{bug|feature|task|epic}}   **State:** {{open|closed|local}}   **Labels / Tags:** {{LABELS}}   **Milestone / Iteration:** {{MILESTONE or ITERATION or "none"}}
 - **Issue / Work item:** {{ISSUE_URL or WORK_ITEM_URL or "local item, no tracker"}}
 - **Parent:** {{#PARENT or AB#PARENT and title, or "none"}}
+- **Parent decisions:** {{optional: path to the parent's spec.md / outcomes.md or a short summary of settled parent decisions, or "none"}}
 - **Links:** {{design docs and other URLs from the body or comments, or "none" - /dw:pr puts them in the PR header}}
 - **Fetched:** {{UTC_TIMESTAMP}}
 

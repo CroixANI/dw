@@ -38,6 +38,13 @@ Map `System.WorkItemType` with `${user_config.ado_type_map}` (`type=Work Item Ty
 - Comments: HTML via `wit_add_work_item_comment` (`format: "html"`) or `System.History`, ending with `<p>🤖 Written by <a href="https://claude.ai/code">Claude Code</a></p>`.
 - dw never changes state, assignee, iteration or fields the user did not ask for.
 
+## Wiki
+Wiki pages hold design documents and ADR-style notes. Org and project as above; the wiki is the project wiki unless the repo's `CLAUDE.md` or a companion plugin names another wiki or root path.
+- **Read (free):** MCP `wiki_get_page` (by wiki identifier + path, or page URL; `includeContent`), `wiki_get_page_content`, `wiki_list_pages`, `wiki_list_wikis`, and `search_wiki` for full-text lookups. CLI fallback: `az devops wiki page show --wiki <name> --path "/Parent/Page" --org https://dev.azure.com/${user_config.ado_org} --project ${user_config.ado_project}`.
+- **Write (gate 4):** MCP `wiki_create_or_update_page` (wiki, path, markdown content; updating an existing page needs its current ETag/version, so read it first). CLI fallback: `az devops wiki page create --wiki <name> --path "/Parent/Page" --file-path <md file> --org https://dev.azure.com/${user_config.ado_org} --project ${user_config.ado_project}` and `az devops wiki page update` (same flags plus `--version <etag>`). Show the target path and a ≤ 5-line summary before the call; never overwrite a page you have not just read.
+- Paths use `/` and the page title is the last segment; spaces in titles are stored as `-` in the URL. Keep content markdown, no raw HTML, and end with `🤖 Written by [Claude Code](https://claude.ai/code)`.
+- Never delete or move pages.
+
 ## Linking with GitHub
 - Commit subject: `AB#<id> <imperative summary>`. PR body first line: `[AB#<id>](<work item url>)` (plus `· Parent: [AB#<parent>](<url>)` when there is one). With the Azure Boards GitHub app installed, `AB#<id>` in a commit or PR links them to the work item; `Fixes AB#<id>` in the PR body also moves the item to done on merge — use it only when the user asks.
 - A bare `#<n>` means a GitHub issue or PR, never an ADO item.
