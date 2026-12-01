@@ -37,7 +37,8 @@ const TRACKER_ENDPOINT = /(^|\/)(issues|labels|milestones)(\/|$|\?)|sub_issues/i
 const TRACKER_MUTATION = /\b(create|update|delete|close|reopen|add|remove|transfer|pin|unpin|lock|unlock)(Issue|Issues|Label|Labels|SubIssue|ProjectV2\w*|Comment)\w*/;
 const WRITE_METHOD = /^(post|put|patch|delete)$/i;
 // Azure DevOps (tracker=ado): work items, wiki and REST writes are gate 4; Azure Repos / Pipelines writes are gate 3
-const ADO_HOST = /(dev\.azure\.com|\.visualstudio\.com|vssps\.)/i;
+// /_apis/ covers on-premises Azure DevOps Server / TFS alongside cloud hosts (like /api/v3/ for GitHub Enterprise)
+const ADO_HOST = /(dev\.azure\.com|\.visualstudio\.com|vssps\.|\/_apis\/)/i;
 
 const G2 = 'gate 2 - commit';
 const G3 = 'gate 3 - push/PR';
@@ -182,16 +183,39 @@ function classifyGh(t, raw) {
   }
 }
 
+function azSubcommands(t) {
+  const globalValueOpts = new Set(['--org', '--organization', '--project', '-p', '--output', '-o', '--query', '--subscription']);
+  const globalBoolOpts = new Set(['--debug', '--verbose', '--only-show-errors', '--yes', '-y']);
+  const out = [];
+  for (let i = 1; i < t.length && out.length < 6; i++) {
+    const w = t[i];
+    if (w.startsWith('-')) {
+      const flag = w.split('=')[0];
+      if (globalValueOpts.has(flag)) {
+        if (!w.includes('=')) i++;
+        continue;
+      }
+      if (globalBoolOpts.has(flag)) continue;
+      break; // leaf-command flag reached: values after this are arguments, not subcommands
+    }
+    out.push(w.toLowerCase());
+  }
+  return out;
+}
+
 function classifyAz(t) {
-  const words = sh.subcommands(t, new Set(['--org', '--organization', '--project', '-p', '--output', '-o', '--query']), 6);
-  const writeVerb = (w) => /^(create|update|delete|remove|add|set|set-vote|import|move|restore|run|queue|complete|abandon|reactivate)$/.test(w);
+  const words = azSubcommands(t);
+  const writeVerb = (w) =>
+    /^(create|update|delete|remove|add|set|set-[a-z-]+|import|move|restore|run|queue|complete|abandon|reactivate|cancel|lock|unlock|enable|disable|grant|revoke|reset|approve|reject)$/.test(w);
   const [g, h] = words;
   const what = '`az ' + words.join(' ') + '`';
   if (g === 'boards' && words.some(writeVerb)) ask(G4, what, HOW4_ADO);
-  if (g === 'devops' && h === 'wiki' && words.some(writeVerb)) ask(G4, '`az devops wiki` write', HOW4_ADO);
-  if (g === 'devops' && h === 'invoke') {
+  if (g === 'devops' && h === 'wiki' && words.some(writeVerb)) ask(G4, what, HOW4_ADO);
+  else if (g === 'devops' && h === 'invoke') {
     const m = sh.flagValue(t, ['--http-method']);
     if (m && WRITE_METHOD.test(m)) ask(G4, '`az devops invoke --http-method ' + m + '`', HOW4_ADO);
+  } else if (g === 'devops' && words.some(writeVerb)) {
+    ask(G3, what, HOW3_ADO);
   }
   if ((g === 'repos' || g === 'pipelines') && words.some(writeVerb)) ask(G3, what, HOW3_ADO);
   if (g === 'rest') {
@@ -200,29 +224,68 @@ function classifyAz(t) {
   }
 }
 
+function httpTargetUrl(t, prog) {
+  if (prog === 'curl') {
+    const explicit = sh.flagValue(t, ['--url']);
+    if (explicit) return explicit;
+    const curlValueOpts = new Set([
+      '-X', '--request', '-H', '--header', '-d', '--data', '--data-raw', '--data-binary', '--data-urlencode',
+      '--json', '-F', '--form', '-T', '--upload-file', '-o', '--output', '-u', '--user', '-A', '--user-agent',
+      '-e', '--referer', '-b', '--cookie', '-c', '--cookie-jar', '-m', '--max-time', '--connect-timeout',
+    ]);
+    for (let i = 1; i < t.length; i++) {
+      const w = t[i];
+      if (w.startsWith('-')) {
+        if (curlValueOpts.has(w)) i++;
+        continue;
+      }
+      if (/^https?:\/\//i.test(w)) return w;
+    }
+    return '';
+  }
+  // PowerShell Invoke-RestMethod / Invoke-WebRequest / irm / iwr
+  for (let i = 1; i < t.length; i++) {
+    const m = /^-uri(?:[:=](.+))?$/i.exec(t[i]);
+    if (m) return m[1] || t[i + 1] || '';
+  }
+  for (let i = 1; i < t.length; i++) {
+    if (t[i].startsWith('-')) {
+      if (!/[:=]/.test(t[i])) i++;
+      continue;
+    }
+    if (/^https?:\/\//i.test(t[i])) return t[i];
+  }
+  return '';
+}
+
 function classifyHttp(t, raw) {
   const prog = t[0];
   let method = null;
   let hasBody = false;
   if (prog === 'curl') {
     method = sh.flagValue(t, ['-X', '--request']);
-    hasBody = sh.hasFlag(t, ['-d', '--data', '--data-raw', '--data-binary', '--data-urlencode', '--json', '-F', '--form', '-T', '--upload-file']);
+    const bodyFlags = ['-d', '--data', '--data-raw', '--data-binary', '--data-urlencode', '--json', '-F', '--form', '-T', '--upload-file'];
+    hasBody = sh.hasFlag(t, bodyFlags) || t.some((w) => /^-[dFT].+/.test(w));
   } else {
-    method = sh.flagValue(t, ['-Method', '-method']);
-    if (!method) {
-      const i = t.findIndex((w) => /^-method$/i.test(w));
-      if (i >= 0) method = t[i + 1];
+    for (let i = 1; i < t.length; i++) {
+      const m = /^-method(?:[:=](.+))?$/i.exec(t[i]);
+      if (m) {
+        method = m[1] || t[i + 1] || null;
+        break;
+      }
     }
   }
   const write = method ? WRITE_METHOD.test(method) : hasBody;
   if (!write) return;
-  if (ADO_HOST.test(raw)) {
+  const url = httpTargetUrl(t, prog).replace(/^["']+|["']+$/g, '');
+  const target = url || raw;
+  if (ADO_HOST.test(target)) {
     ask(G4, prog + ' ' + (method || 'POST') + ' to Azure DevOps', HOW4_ADO);
     return;
   }
-  if (!GH_HOST.test(raw)) return;
-  const url = (raw.match(/https?:\/\/\S+/) || [''])[0].replace(/["']+$/, '');
-  if (TRACKER_ENDPOINT.test(url.replace(/^https?:\/\/[^/]+/, ''))) ask(G4, prog + ' ' + (method || 'POST') + ' to GitHub issues', HOW4);
+  if (!GH_HOST.test(target)) return;
+  const ghUrl = url || (raw.match(/https?:\/\/\S+/) || [''])[0].replace(/["']+$/, '');
+  if (TRACKER_ENDPOINT.test(ghUrl.replace(/^https?:\/\/[^/]+/, ''))) ask(G4, prog + ' ' + (method || 'POST') + ' to GitHub issues', HOW4);
   else ask(G3, prog + ' ' + (method || 'POST') + ' to GitHub', HOW3);
 }
 

@@ -18,7 +18,7 @@ Requirements:
 - `git`
 - `gh`, authenticated (`gh auth login`), for issues and pull requests. `gh stack` is optional (stacked PRs).
 - Optional: the GitHub MCP server. Its tools are gated the same way as `gh` (see Gates).
-- For `tracker=ado` only: the Azure DevOps MCP server (preferred, server name `azure-devops` or `ado`), or the `az` CLI with the `azure-devops` extension, logged in with `az login`. Attachments download with `az rest`, so `az` is recommended even with the MCP server.
+- For `tracker=ado` only: the Azure DevOps MCP server (preferred, server name `azure-devops`, `azure_devops` or `ado`), or the `az` CLI with the `azure-devops` extension, logged in with `az login`. Attachments download with `az rest`, so `az` is recommended even with the MCP server.
 
 ```text
 # in Claude Code, from a local clone:
@@ -36,7 +36,7 @@ When you enable the plugin, it asks for these options. Change them later with `/
 | `tracker` | `github` | Where numbered items live: `github` (issues via `gh`) or `ado` (Azure DevOps work items). Code and PRs are on GitHub either way; local items work with both. See [Trackers](#trackers-github-issues-azure-devops-or-local). |
 | `ado_org`, `ado_project` | *(empty)* | `tracker=ado`: organization (`https://dev.azure.com/<org>`) and default project. `/dw:start` asks you to set them when empty. |
 | `ado_type_map` | `bug=Bug;feature=Product Backlog Item\|User Story\|Requirement\|Issue;epic=Feature\|Epic;task=Task` | `tracker=ado`: which work item types mean which dw item type. No match: `/dw:start` asks. |
-| `ado_mcp_servers` | `azure-devops,ado` | MCP servers treated as Azure DevOps for gates 3 and 4. A different name also needs adding to the `hooks/hooks.json` matcher. |
+| `ado_mcp_servers` | `azure-devops,azure_devops,ado` | MCP servers treated as Azure DevOps for gates 3 and 4. A different name also needs adding to the `hooks/hooks.json` matcher. |
 | `research_root` | *(empty)* | Folder for per-item folders (`<id>-<slug>`). Empty means `<parent of main checkout>/<family>-research`, where family is the checkout folder name up to the first `.` (`my-app` and `my-app.web` share `my-app-research`). It must be outside the main checkout: Claude Code blocks edits to the main checkout from a worktree session. |
 | `protected_branches` | `main,master,develop,release/*` | Edit/Write is blocked on these branches, except for git-ignored files. |
 | `branch_template` | `{prefix}/{id}-{slug}` | Item branch name. `prefix` is `fix` for a bug, else `feature` (`fix/42-null-ref`, `feature/local-3-dark-mode`). |

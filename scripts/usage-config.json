@@ -15,7 +15,7 @@
     "test": ["dw:test-author", "dw:test-runner", "dw:unlock-tests"],
     "review": ["dw:code-reviewer", "code-review", "simplify"],
     "pr feedback": ["dw:pr-sweep"],
-    "ceremony": ["dw:worktree", "dw:commit", "dw:pr", "dw:resume", "dw:github-conventions", "dw:setup-repo", "dw:usage", "dw:status"]
+    "ceremony": ["dw:worktree", "dw:commit", "dw:pr", "dw:resume", "dw:github-conventions", "dw:ado-conventions", "dw:setup-repo", "dw:usage", "dw:status"]
   },
   "thresholds": {
     "ceremony_share": { "max": 0.2, "format": "pct", "label": "High ceremony share" },

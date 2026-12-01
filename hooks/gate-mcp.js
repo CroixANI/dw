@@ -30,6 +30,8 @@ const WRITE = new Set([
   'edit', 'mark', 'publish', 'submit', 'request', 'dismiss', 'fork', 'transfer', 'lock', 'unlock',
   'reprioritize', 'write', 'dispatch', 'enable', 'disable',
   'vote', 'complete', 'abandon', 'queue', 'retry', 'tag', 'approve', 'reject', 'import', 'restore',
+  'patch', 'post', 'put', 'save', 'copy', 'clone', 'rename', 'archive', 'share', 'trigger',
+  'start', 'stop', 'clear', 'reorder',
 ]);
 
 let isWrite;
@@ -44,14 +46,19 @@ if (isGithub) {
 } else {
   // ADO MCP tools are area-first (wit_get_work_item, wit_add_work_item_comment, repo_create_pull_request): any write
   // verb counts. Neutralise compound nouns whose noun word overlaps WRITE ("pull_request", "get_run") so reads like
-  // repo_get_pull_request_by_id or pipelines_get_run are not mistaken for writes.
+  // repo_get_pull_request_by_id or pipelines_get_run are not mistaken for writes. Check READ only in verb position
+  // (token 0 or 1) so unknown write verbs combined with read-like nouns (e.g. wit_save_query, wit_patch_my_work_item)
+  // still fail closed to ask.
   const adoTokens = tool
     .replace(/pull[_\-]requests?/g, 'pr')
     .replace(/(^|[_\-])(get|show|read|download|fetch)[_\-]run(?=[_\-]|$)/g, '$1$2_pipelinerun')
     .split(/[_\-]/);
   isWrite = adoTokens.some((t) => WRITE.has(t));
-  isRead = adoTokens.some((t) => READ.has(t));
-  tracker = /^(wit|wiki|boards?|work|workitem|workitems|search|core)$/.test(tokens[0]) || tokens.includes('workitem');
+  isRead = READ.has(adoTokens[0]) || (adoTokens.length > 1 && READ.has(adoTokens[1]));
+  tracker =
+    /^(wit|wiki|boards?|work|workitem|workitems|search|core)$/.test(tokens[0]) ||
+    tokens.includes('workitem') ||
+    /(^|[_\-])work[_\-]items?([_\-]|$)/.test(tool);
 }
 
 if (isWrite || !isRead) {

@@ -21,7 +21,7 @@ You are the **log-analyst**. You read large log/trace files so the main session 
 4. Map the strongest anomalies to code: search for the span/operation/log-message text in the repo (`Grep`), cite `path:line`.
 5. Write the full analysis to `<item folder>/documents/log-analysis.md` (timeline table, anomaly list with evidence, code map). That is the only file you write.
 
-Rules: evidence over guesses. Quote at most 2 log lines per anomaly. Do not edit code, do not write to GitHub.
+Rules: evidence over guesses. Quote at most 2 log lines per anomaly. Do not edit code, do not write to GitHub or Azure DevOps.
 
 ## Output contract (return exactly this, ≤ 350 words)
 

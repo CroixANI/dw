@@ -6,7 +6,7 @@ user-invocable: false
 
 # Azure DevOps conventions (tracker = `ado`)
 
-Org `${user_config.ado_org}`, project `${user_config.ado_project}`. If either is empty, stop and ask the user to set it with `/config` (dw plugin options); never guess.
+Org `${user_config.ado_org}`, project `${user_config.ado_project}`. If either is empty and not given by a work item URL, stop and ask the user to set it with `/config` (dw plugin options); never guess.
 ADO is the source of truth for work items; the item folder holds working copies that carry the id. Code and pull requests stay on GitHub (see `github-conventions` for `gh`, `pr` for PRs).
 Reads are free. **Every ADO write (work items, links, comments, wiki) is gate 4** (a hook asks the user); show what you are about to write in ≤ 5 lines before the call.
 
@@ -27,14 +27,14 @@ Map `System.WorkItemType` with `${user_config.ado_type_map}` (`type=Work Item Ty
 
 ## Attachments
 1. From `relations`, take `rel == "AttachedFile"`; the attachment id is the last segment of `url`, the name is `attributes.name`.
-2. Download with the existing `az login` (no PAT prompt, never print a token):
-   `az rest --method get --resource 499b84ac-1321-427f-aa17-267ca6975798 --uri "https://dev.azure.com/<org>/_apis/wit/attachments/<id>?fileName=<name>&api-version=7.1" --output-file "<item>/documents/attachment-<n>/<name>"`
+2. Create `<item>/documents/attachment-<n>/` first, URL-encode `<name>` in the query string (spaces, etc.), and download with the existing `az login` (no PAT prompt, never print a token):
+   `az rest --method get --resource 499b84ac-1321-427f-aa17-267ca6975798 --uri "https://dev.azure.com/<org>/_apis/wit/attachments/<id>?fileName=<url-encoded-name>&api-version=7.1" --output-file "<item>/documents/attachment-<n>/<name>"`
 3. Extract archives into the same folder (`tar -xf` / `unzip -q`, or `Expand-Archive` in PowerShell). Images inlined in the HTML description (`<img src=".../_apis/wit/attachments/...">`) download the same way. Reading is not a write, so no gate.
 
 ## Create and edit (gate 4)
 - Create: `wit_create_work_item` (project, type, `System.Title`, `System.Description` as HTML, optional `System.AreaPath`/`System.IterationPath` copied from the parent). It returns the id.
 - Parent link **in a separate call**: `wit_work_items_link` with `type: "parent"` (or `az boards work-item relation add --id <child> --relation-type parent --target-id <parent>`). Setting `System.Parent` at creation does not reliably show on boards. `az boards work-item create` has no `--parent`.
-- State: `az boards work-item update --state <state>` (or `wit_update_work_item` on `System.State`). State names differ per process template: read the item's current state and the allowed values; never invent one.
+- State: `az boards work-item update --id <id> --state <state>` (or `wit_update_work_item` on `System.State`). State names differ per process template: read the item's current state and the allowed values; never invent one.
 - Comments: HTML via `wit_add_work_item_comment` (`format: "html"`) or `System.History`, ending with `<p>🤖 Written by <a href="https://claude.ai/code">Claude Code</a></p>`.
 - dw never changes state, assignee, iteration or fields the user did not ask for.
 

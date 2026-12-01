@@ -62,7 +62,7 @@ const DEFAULTS = {
   branch_template: '{prefix}/{id}-{slug}',
   type_labels: 'bug=bug;epic=epic;feature=enhancement|feature;task=task',
   tracker: 'github',
-  ado_mcp_servers: 'azure-devops,ado',
+  ado_mcp_servers: 'azure-devops,azure_devops,ado',
   ado_type_map: 'bug=Bug;feature=Product Backlog Item|User Story|Requirement|Issue;epic=Feature|Epic;task=Task',
 };
 

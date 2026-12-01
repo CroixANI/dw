@@ -33,7 +33,7 @@
     "branch_template": {
       "type": "string",
       "title": "Branch template",
-      "description": "Item branch name. Placeholders: {prefix} (fix for a bug, else feature), {id} (issue number or local-<n>), {slug}.",
+      "description": "Item branch name. Placeholders: {prefix} (fix for a bug, else feature), {id} (issue number, ADO work item id or local-<n>), {slug}.",
       "default": "{prefix}/{id}-{slug}"
     },
     "worktree_root": {
@@ -69,8 +69,8 @@
     "ado_mcp_servers": {
       "type": "string",
       "title": "Azure DevOps MCP servers",
-      "description": "Comma-separated MCP server names gated as Azure DevOps (exact name, or a plugin server ending in _<name>). A name other than azure-devops/ado also needs adding to the hooks.json matcher.",
-      "default": "azure-devops,ado"
+      "description": "Comma-separated MCP server names gated as Azure DevOps (exact name, or a plugin server ending in _<name>). A name other than azure-devops/azure_devops/ado also needs adding to the hooks.json matcher.",
+      "default": "azure-devops,azure_devops,ado"
     },
     "type_labels": {
       "type": "string",

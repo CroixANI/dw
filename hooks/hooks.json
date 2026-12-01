@@ -70,7 +70,7 @@
         ]
       },
       {
-        "matcher": "mcp__(.*_)?(github|azure-devops|ado)__.*",
+        "matcher": "mcp__(.*_)?([Gg]it[Hh]ub|[Aa]zure[-_][Dd]ev[Oo]ps|[Aa][Dd][Oo])__.*",
         "hooks": [
           {
             "type": "command",

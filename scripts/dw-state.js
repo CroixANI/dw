@@ -186,7 +186,7 @@ switch (cmd) {
     if (c.worktrees(info.toplevel).some((w) => c.isInside(c.real(w), wanted))) fail('--item-dir must not be or contain a checkout');
     const bound = c.readItem(path.join(dir, 'item.json'));
     if (bound && String(bound.item_id) !== id) {
-      fail(`this checkout is already bound to ${c.itemRef(bound)}; use a separate worktree for ${c.itemRef({ item_id: id })} (or 'clear' the old item)`);
+      fail(`this checkout is already bound to ${c.itemRef(bound)}; use a separate worktree for ${c.itemRef({ item_id: id, tracker })} (or 'clear' the old item)`);
     }
     if (bound && bound.item_dir && !c.same(c.real(bound.item_dir), wanted)) {
       fail(`this checkout is already bound to item folder ${bound.item_dir}; refusing to point it elsewhere ('clear' first)`);
@@ -217,7 +217,7 @@ switch (cmd) {
     // --slug is a short description written by the caller (preferred); else fall back to the cleaned title
     const given = a.slug && a.slug !== true ? String(a.slug) : '';
     const slugFull = (given || String(a.title && a.title !== true ? a.title : ''))
-      .replace(new RegExp('^\\s*#?' + id + '[\\s:_-]*', 'i'), '')
+      .replace(new RegExp('^\\s*(?:ab)?#?' + id + '[\\s:_-]*', 'i'), '')
       .toLowerCase()
       .normalize('NFKD')
       .replace(/[^\x00-\x7f]/g, '')

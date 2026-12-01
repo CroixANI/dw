@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// dw usage stats: tokens and ESTIMATED $ per dw item (GitHub issue or local item), from Claude Code transcripts (read-only).
+// dw usage stats: tokens and ESTIMATED $ per dw item (GitHub issue, ADO work item or local item), from Claude Code transcripts (read-only).
 //   node dw-usage.js item   --id 42 [--root <research root> | --item-dir <dir>] [--projects-dir <dir>]
 //   node dw-usage.js item   --item-dir <dir> --session <id[,id]>   (a folder without an item id: count these sessions;
 //                                                                    remembered in usage.json for later refreshes)
@@ -1021,7 +1021,7 @@ if (require.main === module) {
     }
     const rawDir = argStr(a['item-dir']) || (id ? findItemDir(researchRoot(a), id) : null);
     const dir = rawDir ? path.resolve(rawDir) : null;
-    if (!dir || !fs.existsSync(dir)) fail(id ? `no item folder for ${id}` : cmd + ' needs --id <issue number | local-<n>> or --item-dir <dir>');
+    if (!dir || !fs.existsSync(dir)) fail(id ? `no item folder for ${id}` : cmd + ' needs --id <issue number | AB#<n> | local-<n>> or --item-dir <dir>');
     const prev = readJson(path.join(dir, 'usage.json'));
     const sessions = argStr(a.session) ? argStr(a.session).split(',').map((s) => s.trim()).filter(Boolean) : prev && prev.scope ? prev.scope.sessions : null;
     if (!id && (!sessions || !sessions.length)) fail('a folder without an item id needs --session <id[,id]>');
