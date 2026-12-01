@@ -4,7 +4,7 @@
   "version": "0.3.0",
   "description": "Dev tooling for the dw Claude Code plugin (no runtime dependencies).",
   "scripts": {
-    "test": "node --test hooks/test/hooks.test.js",
+    "test": "node --test hooks/test/*.test.js",
     "validate": "claude plugin validate . --strict",
     "setup": "git config core.hooksPath .githooks"
   },
