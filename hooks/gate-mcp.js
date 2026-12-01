@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 'use strict';
-// PreToolUse gate for GitHub MCP tools. hooks.json routes GitHub servers here (mcp__github__*, mcp__plugin_<x>_github__*);
-// the server check below repeats that for safety (option github_mcp_servers).
+// PreToolUse gate for GitHub and Azure DevOps MCP tools. hooks.json routes those servers here (mcp__github__*,
+// mcp__azure-devops__*, mcp__ado__*, mcp__plugin_<x>_<name>__*); the server check below repeats that for safety
+// (options github_mcp_servers, ado_mcp_servers).
 // Rule: a known write verb -> ask; otherwise a known read verb -> allow; anything unrecognised -> ask.
-// Issue / label / milestone / project tools are gate 4 (tracker write); everything else is gate 3 (code, PR, repo).
+// Tracker tools (GitHub issues/labels/milestones/projects; ADO work items, wiki, boards) are gate 4; everything else
+// (code, PRs, repos, pipelines) is gate 3.
 const c = require('./lib/common');
 
 c.failSafe();
@@ -14,30 +16,47 @@ if (!m) process.exit(0);
 const server = m[1].toLowerCase();
 const tool = m[2].toLowerCase();
 
-// exact server name, or a plugin-scoped server ending in _<name> (no substring match)
-const servers = c.listOption('github_mcp_servers').map((s) => s.toLowerCase());
-if (!servers.some((s) => server === s || server.endsWith('_' + s))) process.exit(0);
+// exact server name, or a plugin-scoped server ending in _<name> (no substring match: "adobe" is not ADO)
+const matches = (key) => c.listOption(key).map((s) => s.toLowerCase()).some((s) => server === s || server.endsWith('_' + s));
+const isGithub = matches('github_mcp_servers');
+const isAdo = !isGithub && matches('ado_mcp_servers');
+if (!isGithub && !isAdo) process.exit(0);
 
-// GitHub MCP tools are verb-first (get_issue, create_pull_request, request_copilot_review): judge the leading verb, so a
-// read like get_pull_request_files is not mistaken for a write because a later word (request) is a verb too.
 const tokens = tool.split(/[_\-]/);
-const verb = tokens[0];
-const READ = new Set(['get', 'list', 'search', 'query', 'read', 'show', 'download', 'me', 'fetch']);
+const READ = new Set(['get', 'list', 'search', 'query', 'read', 'show', 'download', 'me', 'my', 'fetch', 'export']);
 const WRITE = new Set([
   'create', 'update', 'add', 'link', 'unlink', 'delete', 'remove', 'comment', 'reply', 'resolve',
   'set', 'close', 'reopen', 'assign', 'upload', 'push', 'merge', 'move', 'run', 'rerun', 'cancel',
   'edit', 'mark', 'publish', 'submit', 'request', 'dismiss', 'fork', 'transfer', 'lock', 'unlock',
   'reprioritize', 'write', 'dispatch', 'enable', 'disable',
+  'vote', 'complete', 'abandon', 'queue', 'retry', 'tag', 'approve', 'reject', 'import', 'restore',
 ]);
-const isWrite = WRITE.has(verb);
-const isRead = READ.has(verb);
-const tracker = tokens.some((t) => /^(issue|issues|label|labels|milestone|milestones|project|projects|sub)$/.test(t));
+
+let isWrite;
+let isRead;
+let tracker;
+if (isGithub) {
+  // GitHub MCP tools are verb-first (get_issue, create_pull_request, request_copilot_review): judge the leading verb, so a
+  // read like get_pull_request_files is not mistaken for a write because a later word (request) is a verb too.
+  isWrite = WRITE.has(tokens[0]);
+  isRead = READ.has(tokens[0]);
+  tracker = tokens.some((t) => /^(issue|issues|label|labels|milestone|milestones|project|projects|sub)$/.test(t));
+} else {
+  // ADO MCP tools are area-first (wit_get_work_item, wit_add_work_item_comment, repo_create_pull_request): any write
+  // verb counts. Work items (wit), wiki, boards, work (iterations) and search are the tracker; repos/pipelines are code.
+  isWrite = tokens.some((t) => WRITE.has(t));
+  isRead = tokens.some((t) => READ.has(t));
+  tracker = /^(wit|wiki|boards?|work|workitem|workitems|search|core)$/.test(tokens[0]) || tokens.includes('workitem');
+}
 
 if (isWrite || !isRead) {
-  const gate = tracker ? 'gate 4 - tracker write' : 'gate 3 - GitHub write';
+  const where = isGithub ? 'GitHub' : 'Azure DevOps';
+  const gate = tracker ? 'gate 4 - tracker write' : `gate 3 - ${where} write`;
   const how = tracker
-    ? 'GitHub issues are the source of truth; approve only if this issue change is intended.'
-    : 'Approve only if this change on GitHub (PR, branch, repo, workflow) is intended.';
-  c.decide('ask', `[dw ${gate}] ${m[2]} ${isWrite ? 'changes' : 'may change'} GitHub. ${how}`);
+    ? isGithub
+      ? 'GitHub issues are the source of truth; approve only if this issue change is intended.'
+      : 'Azure DevOps work items are the source of truth; approve only if this work item / wiki change is intended.'
+    : `Approve only if this change on ${where} (PR, branch, repo, pipeline) is intended.`;
+  c.decide('ask', `[dw ${gate}] ${m[2]} ${isWrite ? 'changes' : 'may change'} ${where}. ${how}`);
 }
 process.exit(0);

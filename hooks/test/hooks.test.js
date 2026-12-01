@@ -342,6 +342,37 @@ test('powershell tool: Invoke-RestMethod PATCH to a GitHub issue asks (gate 4)',
   assert.match(r.reason, /gate 4/);
 });
 
+test('powershell tool: Invoke-RestMethod PATCH to ADO asks (gate 4)', () => {
+  const r = run(
+    'gate-bash.js',
+    bash('Invoke-RestMethod -Method Patch -Uri "https://dev.azure.com/org/_apis/wit/workitems/1?api-version=7.1" -Body $b', undefined, wt, 'PowerShell')
+  );
+  assert.strictEqual(r.decision, 'ask');
+  assert.match(r.reason, /gate 4.*Azure DevOps/);
+});
+
+for (const [cmd, want, re] of [
+  ['az boards work-item show --id 123', 'none'],
+  ['az boards query --wiql "SELECT [System.Id] FROM workitems"', 'none'],
+  ['az boards work-item update --id 123 --state Active', 'ask', /gate 4/],
+  ['az boards work-item create --type Task --title x', 'ask', /gate 4/],
+  ['az boards work-item relation add --id 1 --relation-type parent --target-id 2', 'ask', /gate 4/],
+  ['az devops wiki page update --path /x --wiki w --file-path f.md', 'ask', /gate 4/],
+  ['az devops invoke --area wit --resource workitems --http-method PATCH', 'ask', /gate 4/],
+  ['az rest --method patch --uri https://dev.azure.com/org/_apis/wit/workitems/1', 'ask', /gate 4/],
+  ['az rest --uri https://dev.azure.com/org/_apis/wit/attachments/abc -o json', 'none'],
+  ['az repos pr create --title x', 'ask', /gate 3/],
+  ['az pipelines run --name ci', 'ask', /gate 3/],
+  ['az account get-access-token --resource 499b84ac-1321-427f-aa17-267ca6975798', 'none'],
+  ['curl -fsSL -X POST https://dev.azure.com/org/p/_apis/wit/workitems/$Task -d @b.json', 'ask', /gate 4/],
+]) {
+  test(`bash ado: ${want.padEnd(4)} ${cmd}`, () => {
+    const r = run('gate-bash.js', bash(cmd));
+    assert.strictEqual(r.decision, want, r.reason);
+    if (re) assert.match(r.reason, re);
+  });
+}
+
 test('powershell tool: git commit asks', () => {
   assert.strictEqual(run('gate-bash.js', bash('git commit -m "x"', undefined, wt, 'PowerShell')).decision, 'ask');
 });
@@ -374,6 +405,21 @@ const mcp = [
   ['mcp__memory__memory_write', 'none'],
   ['mcp__githubber__create_issue', 'none'],
   ['mcp__claude_ai_Figma__create_new_file', 'none'],
+  // Azure DevOps MCP (area-first tool names)
+  ['mcp__azure-devops__wit_get_work_item', 'none'],
+  ['mcp__azure-devops__wit_get_work_items_batch_by_ids', 'none'],
+  ['mcp__azure-devops__search_workitem', 'none'],
+  ['mcp__azure-devops__wit_my_work_items', 'none'],
+  ['mcp__azure-devops__wit_create_work_item', 'ask', /gate 4.*Azure DevOps/],
+  ['mcp__azure-devops__wit_update_work_item', 'ask', /gate 4/],
+  ['mcp__azure-devops__wit_add_work_item_comment', 'ask', /gate 4/],
+  ['mcp__azure-devops__wit_work_items_link', 'ask', /gate 4/],
+  ['mcp__azure-devops__wiki_create_or_update_page', 'ask', /gate 4/],
+  ['mcp__azure-devops__repo_create_pull_request', 'ask', /gate 3 - Azure DevOps/],
+  ['mcp__azure-devops__pipelines_run_pipeline', 'ask', /gate 3/],
+  ['mcp__azure-devops__core_frobnicate', 'ask', /gate 4/],
+  ['mcp__plugin_x_ado__wit_update_work_item', 'ask', /gate 4/],
+  ['mcp__adobe__create_project', 'none'],
 ];
 for (const [tool, want, re] of mcp) {
   test(`mcp: ${want.padEnd(4)} ${tool}`, () => {
@@ -771,13 +817,20 @@ test('dw-state: release-locks after commit removes the lock and notes it in plan
   }
 });
 
-// ---------- GitHub MCP matcher is narrow ----------
-test('hooks.json: MCP gate matcher targets GitHub servers only', () => {
+// ---------- MCP matcher is narrow ----------
+test('hooks.json: MCP gate matcher targets GitHub and Azure DevOps servers only', () => {
   const hooks = JSON.parse(fs.readFileSync(path.join(ROOT, 'hooks', 'hooks.json'), 'utf8')).hooks;
   const entry = hooks.PreToolUse.find((h) => h.hooks.some((x) => x.args && x.args.join(' ').includes('gate-mcp.js')));
   const re = new RegExp('^(?:' + entry.matcher + ')$');
-  for (const t of ['mcp__github__create_issue', 'mcp__plugin_x_github__create_pull_request']) assert.ok(re.test(t), t);
-  for (const t of ['mcp__claude_ai_Figma__create_new_file', 'mcp__memory__memory_write', 'mcp__gitlab__create_issue']) assert.ok(!re.test(t), t);
+  for (const t of [
+    'mcp__github__create_issue',
+    'mcp__plugin_x_github__create_pull_request',
+    'mcp__azure-devops__wit_update_work_item',
+    'mcp__plugin_x_ado__wit_update_work_item',
+  ]) assert.ok(re.test(t), t);
+  for (const t of ['mcp__claude_ai_Figma__create_new_file', 'mcp__memory__memory_write', 'mcp__gitlab__create_issue', 'mcp__adobe__create_project']) {
+    assert.ok(!re.test(t), t);
+  }
 });
 
 test('hooks.json: ExitPlanMode hook is registered; no SubagentStop (verify-locks + gate 2 hold the lock)', () => {

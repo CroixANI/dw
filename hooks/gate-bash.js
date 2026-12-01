@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 // PreToolUse gate for Bash | PowerShell.
-//   G2 commit, G3 push/PR/GitHub code writes, G4 issue (tracker) writes -> "ask" (a human approves)
+//   G2 commit, G3 push/PR/GitHub code writes, G4 tracker writes (GitHub issues, Azure DevOps work items/wiki) -> "ask"
 //   gate 1: set-phase approved / any jump past the plan   -> "ask" (once: skipped if ExitPlanMode approval was recorded)
 //   destructive discards, test unlock, dw state clear     -> "ask"
 //   commit while a locked test changed                    -> "deny"
@@ -36,6 +36,8 @@ const GH_HOST = /(github\.com|\/api\/v3\/|api\.github)/i;
 const TRACKER_ENDPOINT = /(^|\/)(issues|labels|milestones)(\/|$|\?)|sub_issues/i;
 const TRACKER_MUTATION = /\b(create|update|delete|close|reopen|add|remove|transfer|pin|unpin|lock|unlock)(Issue|Issues|Label|Labels|SubIssue|ProjectV2\w*|Comment)\w*/;
 const WRITE_METHOD = /^(post|put|patch|delete)$/i;
+// Azure DevOps (tracker=ado): work items, wiki and REST writes are gate 4; Azure Repos / Pipelines writes are gate 3
+const ADO_HOST = /(dev\.azure\.com|\.visualstudio\.com|vssps\.)/i;
 
 const G2 = 'gate 2 - commit';
 const G3 = 'gate 3 - push/PR';
@@ -45,6 +47,8 @@ const GU = 'test lock';
 const HOW2 = 'Approve only after reviewing the staged diff and the test-runner result.';
 const HOW3 = 'Approve only if the commit(s) and PR text are what you want published.';
 const HOW4 = 'GitHub issues are the source of truth; approve only if this issue change is intended.';
+const HOW4_ADO = 'Azure DevOps work items are the source of truth; approve only if this work item / wiki change is intended.';
+const HOW3_ADO = 'Approve only if this change in Azure DevOps (repo, PR, pipeline) is intended.';
 
 const GIT_VALUE_OPTS = new Set(['-C', '-c', '--git-dir', '--work-tree', '--namespace']);
 
@@ -178,6 +182,24 @@ function classifyGh(t, raw) {
   }
 }
 
+function classifyAz(t) {
+  const words = sh.subcommands(t, new Set(['--org', '--organization', '--project', '-p', '--output', '-o', '--query']), 6);
+  const writeVerb = (w) => /^(create|update|delete|remove|add|set|set-vote|import|move|restore|run|queue|complete|abandon|reactivate)$/.test(w);
+  const [g, h] = words;
+  const what = '`az ' + words.join(' ') + '`';
+  if (g === 'boards' && words.some(writeVerb)) ask(G4, what, HOW4_ADO);
+  if (g === 'devops' && h === 'wiki' && words.some(writeVerb)) ask(G4, '`az devops wiki` write', HOW4_ADO);
+  if (g === 'devops' && h === 'invoke') {
+    const m = sh.flagValue(t, ['--http-method']);
+    if (m && WRITE_METHOD.test(m)) ask(G4, '`az devops invoke --http-method ' + m + '`', HOW4_ADO);
+  }
+  if ((g === 'repos' || g === 'pipelines') && words.some(writeVerb)) ask(G3, what, HOW3_ADO);
+  if (g === 'rest') {
+    const m = sh.flagValue(t, ['--method', '-m']);
+    if (m && WRITE_METHOD.test(m)) ask(G4, '`az rest --method ' + m + '`', HOW4_ADO);
+  }
+}
+
 function classifyHttp(t, raw) {
   const prog = t[0];
   let method = null;
@@ -194,6 +216,10 @@ function classifyHttp(t, raw) {
   }
   const write = method ? WRITE_METHOD.test(method) : hasBody;
   if (!write) return;
+  if (ADO_HOST.test(raw)) {
+    ask(G4, prog + ' ' + (method || 'POST') + ' to Azure DevOps', HOW4_ADO);
+    return;
+  }
   if (!GH_HOST.test(raw)) return;
   const url = (raw.match(/https?:\/\/\S+/) || [''])[0].replace(/["']+$/, '');
   if (TRACKER_ENDPOINT.test(url.replace(/^https?:\/\/[^/]+/, ''))) ask(G4, prog + ' ' + (method || 'POST') + ' to GitHub issues', HOW4);
@@ -415,6 +441,7 @@ function classify(command, depth, startCwd = cwd) {
 
     if (prog === 'git') classifyGit(t, effectiveCwd);
     else if (prog === 'gh') classifyGh(t, seg);
+    else if (prog === 'az') classifyAz(t);
     else if (prog === 'curl' || /^(invoke-restmethod|invoke-webrequest|irm|iwr)$/.test(prog)) classifyHttp(t, seg);
 
     const sp = SET_PHASE.exec(seg);
