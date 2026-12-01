@@ -1,6 +1,6 @@
 ---
 name: scope
-description: 'Scope a feature (issue or local item) into outcomes.md before implementation. Use for "scope <id>" or after /dw:start routes a feature.'
+description: 'Scope a feature (GitHub issue, ADO PBI/User Story or local item) into outcomes.md before implementation. Use for "scope <id>" or after /dw:start routes a feature.'
 argument-hint: <id>
 ---
 
@@ -15,6 +15,6 @@ argument-hint: <id>
 4. **Write `outcomes.md`** from `${CLAUDE_PLUGIN_ROOT}/templates/item/outcomes-scope.md`.
 5. **Offer the next step** (one question):
    - single-task → ask "Deliver <ref> now?" (`AskUserQuestion`); on Yes invoke `dw:deliver` via the Skill tool (design grilling → plan → build). Do not ask the user to type the command.
-   - multi-task → propose child tasks as a draft in `outcomes.md`; on approval, a GitHub item hands over to `dw:split` (sub-issues, gate 4); a local item keeps them as a task list in `outcomes.md` and delivers them one by one.
-   - large → offer a design note: `docs/design/<id>-<slug>.md` committed with the first PR, or a comment on the issue (gate 4). If not large, do not ask about a design note.
+   - multi-task → propose child tasks as a draft in `outcomes.md`; on approval, a GitHub or ADO item hands over to `dw:split` (sub-issues or child work items, gate 4); a local item keeps them as a task list in `outcomes.md` and delivers them one by one.
+   - large → offer a design note: `docs/design/<id>-<slug>.md` committed with the first PR, or a comment on the issue / work item (gate 4). If not large, do not ask about a design note.
 6. **Report:** summary, size, `outcomes.md` path, the offered next step.

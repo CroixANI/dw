@@ -7,7 +7,7 @@
 - Bug: the chosen fix option from `outcomes.md` is the design. Grill only if the option involves a real design decision (offer, don't force).
 
 ## 2. Worktree or branch (ask)
-- Follow the `worktree` skill: first ask the user *worktree + branch* or *branch only* (every item, no answer carried over), then create it (branch name from `${user_config.branch_template}`; prefix `fix` for bugs, else `feature`). Then `S init --id <id> --type <type> --tracker <github|local> [--issue-url <url>] --item-dir "<item>"` inside the checkout.
+- Follow the `worktree` skill: first ask the user *worktree + branch* or *branch only* (every item, no answer carried over), then create it (branch name from `${user_config.branch_template}`; prefix `fix` for bugs, else `feature`). Then `S init --id <id> --type <type> --tracker <github|ado|local> [--source-url <url>] --item-dir "<item>"` inside the checkout.
 - `<item>` stays in the research root (outside the main checkout, e.g. `<parent>/app-research/`); from a worktree it is accessed by absolute path (see `worktree`).
 - The checkout is bound before the plan so plan mode can run in it and the approval can be recorded against the item. Until `phase: approved`, the edit guard blocks code edits there (no plan.md = not approved).
 

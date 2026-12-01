@@ -1,6 +1,6 @@
 ---
-item_id: {{ID}}                # 42 (GitHub issue) | local-3 (local item)
-tracker: {{github|local}}
+item_id: {{ID}}                # 42 (GitHub issue) | 12345 (ADO work item) | local-3 (local item)
+tracker: {{github|ado|local}}
 type: {{TYPE}}                 # bug | feature | task | epic
 phase: plan                    # intake|investigate|design|plan|approved|tests|implement|simplify|verify|review|commit|pr|sweep|done
 worktree: {{WORKTREE_PATH}}        # primary repo's checkout (branch and base too); other repos: dw-state.js repos

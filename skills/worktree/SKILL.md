@@ -18,7 +18,7 @@ does *not* by itself choose a worktree: ask (next section). Only when the user a
 ## Names (computed, never guessed)
 - Branch: `${user_config.branch_template}` (default `{prefix}/{id}-{slug}`)
   - `prefix`: `fix` when the item is a bug (or a task whose parent issue is a bug), else `feature`.
-  - `id`: the issue number or `local-<n>`.
+  - `id`: the issue number, the ADO work item id (digits only, no `AB#`) or `local-<n>`.
   - `slug`: kebab-case title, max 40 chars, whole words; no leading id.
   - Example: `fix/42-null-ref-on-save`, `feature/local-3-dark-mode`.
 - Worktree folder: `<worktree root>/<id>-<slug>`, where the worktree root is `${user_config.worktree_root}`, or, when empty, `<parent of main checkout>/<repo>-worktrees`. Outside the main checkout, so the repo's `git status` stays clean.
@@ -36,7 +36,7 @@ Run from the main checkout, one git command per Bash call:
    If `git worktree list` already shows a worktree for that branch, reuse it: tell the user if it is dirty or has unpushed commits before continuing.
 3. Copy each file from the profile's `copy_untracked` (for example `.env.local`) that exists in the main checkout: `cp "<main checkout>/<file>" "<path>/<file>"`, one call per file. These hold local settings or credentials: never commit them (they must be git-ignored).
 4. `EnterWorktree` with `path: <path>` (not `name:`).
-5. Bind the item: `S init --id <id> --type <type> --tracker <github|local> [--issue-url <url>] --item-dir "<item folder>"`.
+5. Bind the item: `S init --id <id> --type <type> --tracker <github|ado|local> [--source-url <issue or work item url>] --item-dir "<item folder>"` (tracker from `spec.md`).
 6. Print, without blocking: ``Rename this session for /resume: `/rename <branch>` `` — you cannot rename it yourself. (On later sessions started inside the worktree, the SessionStart hook titles it automatically.)
 
 If the session is already inside another item's worktree, do not create a second one: tell the user to start a new session.

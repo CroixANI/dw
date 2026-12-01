@@ -1882,7 +1882,7 @@ test('0.2.0+: short descriptions, review budget, PR Proof/secrets check, and rel
   const skillFiles = skillDirs.map((d) => path.join(ROOT, 'skills', d.name, 'SKILL.md'));
   const agentFiles = fs.readdirSync(path.join(ROOT, 'agents')).filter((f) => f.endsWith('.md')).map((f) => path.join(ROOT, 'agents', f));
   const allFiles = [...skillFiles, ...agentFiles];
-  assert.strictEqual(allFiles.length, 24);
+  assert.strictEqual(allFiles.length, 25); // 0.3.0: + ado-conventions
 
   let totalBytes = 0;
   let allDescs = '';

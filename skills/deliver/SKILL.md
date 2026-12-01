@@ -1,6 +1,6 @@
 ---
 name: deliver
-description: 'Deliver a GitHub issue or local item end-to-end - design, gated plan, tests, implement, review, gated commit and PR. Use for "deliver <id>", "implement option X" after a bug investigation, or when /dw:start routes a task.'
+description: 'Deliver a GitHub issue, ADO work item or local item end-to-end - design, gated plan, tests, implement, review, gated commit and PR. Use for "deliver <id>", "implement option X" after a bug investigation, or when /dw:start routes a task.'
 argument-hint: <id> [option X]
 ---
 

@@ -1,10 +1,10 @@
 ---
 item_id: {{ID}}
-tracker: {{github|local}}
+tracker: {{github|ado|local}}
 ---
 # History — {{REF}} {{TITLE}}
 
-<!-- {{REF}} = #42 for a GitHub issue, local-3 for a local item. -->
+<!-- {{REF}} = #42 for a GitHub issue, AB#12345 for an ADO work item, local-3 for a local item. -->
 Append-only ledger of delivery iterations for this item. One section per iteration; never rewrite a closed one.
 plan.md and spec.md describe the CURRENT iteration; this file says what already happened and what is left.
 Read it first when resuming or when `/dw:deliver` starts on an item that was already delivered.

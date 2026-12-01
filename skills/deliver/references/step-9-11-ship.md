@@ -10,7 +10,7 @@
 
 ## 10. PR (gate 3)
 - `S set-phase pr` (if not already `pr`), then `/dw:pr` (single or stacked per plan.md `## PR split`; with several repos one PR or stack per repo, each against its own repo and base branch, cross-linked: you open the primary repo's PR first, then the other, then `gh pr edit` the first body to add the sibling link; `/dw:pr` runs once per repo). Store the primary repo's PR URL in plan.md `pr:`, every PR in `prs:`, and append each to the current iteration's `PRs:` in history.md.
-- No issue comment: `Closes #<n>` in the PR body is the only linkage (none for a local item).
+- No issue / work item comment: the PR header ref (`Closes #<n>` for GitHub, `AB#<n>` for ADO) is the only linkage (none for a local item).
 
 ## 11. After the PR
 - `S set-phase sweep`. When reviews/checks arrive: `/dw:pr-sweep`. When every PR is merged: update history.md (close the iteration), `S set-phase done`, `S clear` (asks the user: it unbinds the item and every bound repo, and drops every per-item guard), the `worktree` skill's Close steps in each repo, then `S archive --id <id>` (item folder → `archive/`).
