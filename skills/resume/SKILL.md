@@ -6,7 +6,7 @@ argument-hint: <id>
 
 # /dw:resume $ARGUMENTS
 
-1. **Locate.** `node "${CLAUDE_PLUGIN_ROOT}/scripts/dw-state.js" find --id <id>` (works from the main checkout or any worktree; `<id>` is `42` or `local-3`).
+1. **Locate.** `node "${CLAUDE_PLUGIN_ROOT}/scripts/dw-state.js" find --id <id>` (works from the main checkout or any worktree; `<id>` is `42`, `AB#12345` or `local-3`).
    - One hit → use it. None → look for `<research_root>/<id>-*/plan.md`; if plan.md exists but no worktree, continue at the worktree step of `/dw:deliver`; if only `<research_root>/archive/<id>-*` exists, the item was cleaned up: tell the user to move that folder back to `<research_root>/` to resume it (never move it yourself); if nothing exists, run `/dw:start <id>`.
 2. **Enter.** If the item is in a linked worktree and the session is not already there: `EnterWorktree` with `path: <worktree>`, and print ``/rename <branch>`` once (you cannot rename the session yourself). If the item is on a branch in a main checkout (branch only), do not call `EnterWorktree` and skip the rename hint; work in that checkout.
 2b. **Other repos.** `node "${CLAUDE_PLUGIN_ROOT}/scripts/dw-state.js" repos` lists the primary and every bound repo. For each bound repo check the path exists and has the item branch checked out. If a checkout is missing or on the wrong branch, say so and offer to redo `/dw:deliver` step 3a for it (never edit it unbound). Shell in a bound repo: `worktree` skill "Running commands in a bound repo".

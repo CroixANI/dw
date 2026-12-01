@@ -410,12 +410,18 @@ const mcp = [
   ['mcp__azure-devops__wit_get_work_items_batch_by_ids', 'none'],
   ['mcp__azure-devops__search_workitem', 'none'],
   ['mcp__azure-devops__wit_my_work_items', 'none'],
+  ['mcp__azure-devops__repo_get_pull_request_by_id', 'none'],
+  ['mcp__azure-devops__repo_list_pull_request_threads', 'none'],
+  ['mcp__azure-devops__pipelines_get_run', 'none'],
+  ['mcp__azure-devops__pipelines_get_run_logs', 'none'],
   ['mcp__azure-devops__wit_create_work_item', 'ask', /gate 4.*Azure DevOps/],
   ['mcp__azure-devops__wit_update_work_item', 'ask', /gate 4/],
   ['mcp__azure-devops__wit_add_work_item_comment', 'ask', /gate 4/],
   ['mcp__azure-devops__wit_work_items_link', 'ask', /gate 4/],
   ['mcp__azure-devops__wiki_create_or_update_page', 'ask', /gate 4/],
   ['mcp__azure-devops__repo_create_pull_request', 'ask', /gate 3 - Azure DevOps/],
+  ['mcp__azure-devops__repo_create_pull_request_thread', 'ask', /gate 3 - Azure DevOps/],
+  ['mcp__azure-devops__repo_update_pull_request_status', 'ask', /gate 3 - Azure DevOps/],
   ['mcp__azure-devops__pipelines_run_pipeline', 'ask', /gate 3/],
   ['mcp__azure-devops__core_frobnicate', 'ask', /gate 4/],
   ['mcp__plugin_x_ado__wit_update_work_item', 'ask', /gate 4/],
@@ -1991,6 +1997,61 @@ test('tracker: init takes the tracker option for numeric ids, and legacy {ado_id
   });
   assert.match(JSON.parse(ss.stdout).hookSpecificOutput.additionalContext, /bug AB#777\b/);
   fs.rmSync(path.join(repo, '.git', 'dw'), { recursive: true, force: true });
+});
+
+test('tracker: dw-usage accepts AB#<id> and formats labels from spec.md / plan.md tracker over global option', () => {
+  const u = fs.mkdtempSync(path.join(tmp, 'usage-tracker-'));
+  const projects = path.join(u, 'projects');
+  const root = path.join(u, 'app-research');
+  const projDir = path.join(projects, 'app');
+  fs.mkdirSync(projDir, { recursive: true });
+
+  const adoDir = path.join(root, '4711-retry-timeout');
+  const ghDir = path.join(root, '42-dark-mode');
+  fs.mkdirSync(adoDir, { recursive: true });
+  fs.mkdirSync(ghDir, { recursive: true });
+  fs.writeFileSync(path.join(adoDir, 'spec.md'), '---\nitem_id: 4711\ntracker: ado\nstatus: draft\n---\n# Spec\n');
+  fs.writeFileSync(path.join(ghDir, 'plan.md'), '---\nitem_id: 42\ntracker: github\nphase: done\n---\n# Plan\n');
+
+  const entry = (id, slug, req) =>
+    JSON.stringify({
+      type: 'assistant',
+      timestamp: '2026-12-01T12:00:00Z',
+      cwd: `/repos/app-worktrees/${id}-${slug}`,
+      requestId: req,
+      message: {
+        id: 'm-' + req,
+        model: 'claude-sonnet-5-5',
+        usage: { input_tokens: 100, output_tokens: 500, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+      },
+    }) + '\n';
+  fs.writeFileSync(path.join(projDir, 's4711.jsonl'), entry('4711', 'retry-timeout', 'r1'));
+  fs.writeFileSync(path.join(projDir, 's42.jsonl'), entry('42', 'dark-mode', 'r2'));
+
+  const USAGE = path.join(ROOT, 'scripts', 'dw-usage.js');
+  // Run with global tracker=github: AB#4711 input is accepted and labeled AB#4711 from spec.md
+  execFileSync('node', [USAGE, 'item', '--id', 'AB#4711', '--root', root, '--projects-dir', projects], {
+    encoding: 'utf8',
+    env: { ...process.env, CLAUDE_PLUGIN_OPTION_TRACKER: 'github' },
+  });
+  const adoUsage = JSON.parse(fs.readFileSync(path.join(adoDir, 'usage.json'), 'utf8'));
+  assert.strictEqual(adoUsage.item_id, '4711');
+  assert.strictEqual(adoUsage.tracker, 'ado');
+  assert.strictEqual(adoUsage.label, 'AB#4711');
+  assert.match(fs.readFileSync(path.join(adoDir, 'usage.md'), 'utf8'), /# Usage AB#4711\b/);
+
+  // Run with global tracker=ado: #42 is labeled #42 from plan.md, and dashboard preserves both labels
+  execFileSync('node', [USAGE, 'refresh', '--id', '#42', '--root', root, '--projects-dir', projects], {
+    encoding: 'utf8',
+    env: { ...process.env, CLAUDE_PLUGIN_OPTION_TRACKER: 'ado' },
+  });
+  const ghUsage = JSON.parse(fs.readFileSync(path.join(ghDir, 'usage.json'), 'utf8'));
+  assert.strictEqual(ghUsage.item_id, '42');
+  assert.strictEqual(ghUsage.tracker, 'github');
+  assert.strictEqual(ghUsage.label, '#42');
+  const dash = fs.readFileSync(path.join(root, 'usage-dashboard.html'), 'utf8');
+  assert.match(dash, /AB#4711/);
+  assert.match(dash, /#42/);
 });
 
 function c_norm(p) {

@@ -43,9 +43,14 @@ if (isGithub) {
   tracker = tokens.some((t) => /^(issue|issues|label|labels|milestone|milestones|project|projects|sub)$/.test(t));
 } else {
   // ADO MCP tools are area-first (wit_get_work_item, wit_add_work_item_comment, repo_create_pull_request): any write
-  // verb counts. Work items (wit), wiki, boards, work (iterations) and search are the tracker; repos/pipelines are code.
-  isWrite = tokens.some((t) => WRITE.has(t));
-  isRead = tokens.some((t) => READ.has(t));
+  // verb counts. Neutralise compound nouns whose noun word overlaps WRITE ("pull_request", "get_run") so reads like
+  // repo_get_pull_request_by_id or pipelines_get_run are not mistaken for writes.
+  const adoTokens = tool
+    .replace(/pull[_\-]requests?/g, 'pr')
+    .replace(/(^|[_\-])(get|show|read|download|fetch)[_\-]run(?=[_\-]|$)/g, '$1$2_pipelinerun')
+    .split(/[_\-]/);
+  isWrite = adoTokens.some((t) => WRITE.has(t));
+  isRead = adoTokens.some((t) => READ.has(t));
   tracker = /^(wit|wiki|boards?|work|workitem|workitems|search|core)$/.test(tokens[0]) || tokens.includes('workitem');
 }
 

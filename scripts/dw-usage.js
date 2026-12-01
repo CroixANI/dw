@@ -113,8 +113,9 @@ function walkJsonl(projectsDir) {
 // Item id of a transcript entry: the worktree folder (<...>worktrees/<id>-<slug>) or the branch's last segment
 // (default branch_template {prefix}/{id}-{slug}); ids are issue numbers or local-<n>.
 const ID_AT_START = /^(\d+|local-\d+)(?:[-_]|$)/i;
-// "#42" (GitHub) or "AB#42" (ADO: plugin option tracker=ado) for numeric ids; local-<n> as is
-const ref = (id) => require('../hooks/lib/common').idRef(String(id || ''));
+const common = require('../hooks/lib/common');
+// "#42" (GitHub) or "AB#42" (ADO) for numeric ids; local-<n> as is. Item tracker wins over the global option.
+const ref = (id, tracker) => common.idRef(String(id || ''), tracker);
 
 function idFromEntry(o) {
   const cwd = String(o.cwd || '').replace(/\\/g, '/');
@@ -461,7 +462,7 @@ function fmtVal(v, format) {
   if (format === 'x') return v.toFixed(1) + 'x';
   return fmt(v);
 }
-const labelOf = (i) => (i.item_id ? ref(i.item_id) : i.label || '?');
+const labelOf = (i) => (i.item_id ? (i.tracker ? ref(i.item_id, i.tracker) : i.label || ref(i.item_id)) : i.label || '?');
 
 // ---------- metrics and thresholds ----------
 // by_stage for usage.json files written before stages existed
@@ -848,6 +849,15 @@ function helpPage(cfg) {
 }
 
 // ---------- merged check and outcome ----------
+function itemTracker(itemDir) {
+  for (const f of ['spec.md', 'plan.md']) {
+    const t = readText(path.join(itemDir, f));
+    const fm = (t.match(/^---\r?\n([\s\S]*?)\r?\n---/) || [null, ''])[1];
+    const m = /^tracker:\s*["']?(github|ado|local)\b/im.exec(fm);
+    if (m) return m[1].toLowerCase();
+  }
+  return null;
+}
 function prUrls(itemDir) {
   const t = readText(path.join(itemDir, 'plan.md'));
   const fm = (t.match(/^---\r?\n([\s\S]*?)\r?\n---/) || [null, ''])[1];
@@ -956,9 +966,11 @@ function writeItem(scope, dir, col, cfg, claims) {
   const ar = areasOf(files, cfg._areas);
   const plugin = readJson(path.join(__dirname, '..', '.claude-plugin', 'plugin.json'));
   const name = path.basename(path.resolve(dir));
+  const tracker = scope.id ? itemTracker(dir) : null;
   const out = {
     item_id: scope.id || null,
-    label: scope.id ? ref(scope.id) : name,
+    ...(tracker ? { tracker } : {}),
+    label: scope.id ? ref(scope.id, tracker) : name,
     title: name.replace(/^(\d+|local-\d+)-/i, '').replace(/-/g, ' '),
     scope: scope.sessions ? { sessions: scope.sessions } : undefined,
     generated: new Date().toISOString(),
@@ -983,7 +995,10 @@ function writeReport(root, col, cfg) {
   const items = [];
   for (const d of itemDirs(root)) {
     const j = readJson(path.join(d.dir, 'usage.json'));
-    if (j && j.total) items.push({ ...j, label: j.item_id ? j.label || ref(j.item_id) : d.name });
+    if (j && j.total) {
+      const tracker = j.tracker || (j.item_id ? itemTracker(d.dir) : null);
+      items.push({ ...j, ...(tracker ? { tracker } : {}), label: j.item_id ? (tracker ? ref(j.item_id, tracker) : j.label || ref(j.item_id)) : d.name });
+    }
   }
   const cov = coverage(col, items, loadPrices(), readClaims(root));
   const file = path.join(root, 'usage-dashboard.html');
@@ -1001,8 +1016,8 @@ if (require.main === module) {
     const rawId = argStr(a.id);
     let id = null;
     if (rawId != null) {
-      id = rawId.trim().replace(/^#/, '').toLowerCase();
-      if (!/^(\d+|local-\d+)$/.test(id)) fail(cmd + ' needs --id <issue number | local-<n>>');
+      id = common.normId(rawId);
+      if (!id) fail(cmd + ' needs --id <issue number | AB#<n> | local-<n>>');
     }
     const rawDir = argStr(a['item-dir']) || (id ? findItemDir(researchRoot(a), id) : null);
     const dir = rawDir ? path.resolve(rawDir) : null;
@@ -1017,7 +1032,7 @@ if (require.main === module) {
     const claims = readClaims(root);
     for (const s of sessions || []) claims[s] = key;
     const r = writeItem({ id, key, sessions }, dir, col, cfg, claims);
-    if (!r) fail(`no transcript usage found for ${id ? ref(id) : key} under ${projects}`);
+    if (!r) fail(`no transcript usage found for ${id ? ref(id, itemTracker(dir)) : key} under ${projects}`);
     const dash = cmd === 'refresh' ? writeReport(root, col, cfg) : null;
     process.stdout.write(
       JSON.stringify({
