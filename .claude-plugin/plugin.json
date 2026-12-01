@@ -1,8 +1,8 @@
 {
   "name": "dw",
   "displayName": "Dev Workflow",
-  "version": "0.2.0",
-  "description": "AI-native SDLC workflow for GitHub: issue (or local item) -> design grilling -> approved plan -> test-first -> implement -> simplify -> test -> fresh review -> gated commit, PR and issue writes. Small orchestrator context, heavy work in subagents, rules in hooks, stack-agnostic repo profiles.",
+  "version": "0.3.0",
+  "description": "AI-native SDLC workflow for GitHub code with GitHub issues or Azure DevOps work items: item (or local item) -> design grilling -> approved plan -> test-first -> implement -> simplify -> test -> fresh review -> gated commit, PR and tracker writes. Small orchestrator context, heavy work in subagents, rules in hooks, stack-agnostic repo profiles.",
   "author": {
     "name": "Aleksandr Nichiporovich"
   },
@@ -10,6 +10,7 @@
   "keywords": [
     "sdlc",
     "github",
+    "azure-devops",
     "worktree",
     "tdd",
     "review",

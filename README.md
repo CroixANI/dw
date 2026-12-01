@@ -1,9 +1,9 @@
 # dw — Dev Workflow plugin for Claude Code
 
-A Claude Code plugin that takes a GitHub issue (or just an idea) through design, plan, tests, implementation, review, commit and pull request, with hard guardrails at every step that matters. It works with any language or stack.
+A Claude Code plugin that takes a GitHub issue, an Azure DevOps work item (or just an idea) through design, plan, tests, implementation, review, commit and pull request, with hard guardrails at every step that matters. It works with any language or stack. Code and pull requests live on GitHub (github.com or GitHub Enterprise); work items live in GitHub issues or Azure DevOps (`tracker` option).
 
 Principles:
-- **Artifact chain.** spec (issue + decisions) → plan → diff → PR. Each stage writes one artifact that the next stage reads.
+- **Artifact chain.** spec (issue or work item + decisions) → plan → diff → PR. Each stage writes one artifact that the next stage reads.
 - **Small orchestrator.** The main session stays small; the heavy work runs in subagents with strict output contracts.
 - **Hooks for rules.** Deterministic rules live in hooks, including the four approval gates, not in prose the model may forget.
 - **Skills for know-how.**
@@ -18,6 +18,7 @@ Requirements:
 - `git`
 - `gh`, authenticated (`gh auth login`), for issues and pull requests. `gh stack` is optional (stacked PRs).
 - Optional: the GitHub MCP server. Its tools are gated the same way as `gh` (see Gates).
+- For `tracker=ado` only: the Azure DevOps MCP server (preferred, server name `azure-devops` or `ado`), or the `az` CLI with the `azure-devops` extension, logged in with `az login`. Attachments download with `az rest`, so `az` is recommended even with the MCP server.
 
 ```text
 # in Claude Code, from a local clone:
@@ -32,6 +33,10 @@ When you enable the plugin, it asks for these options. Change them later with `/
 
 | Option | Default | Meaning |
 |---|---|---|
+| `tracker` | `github` | Where numbered items live: `github` (issues via `gh`) or `ado` (Azure DevOps work items). Code and PRs are on GitHub either way; local items work with both. See [Trackers](#trackers-github-issues-azure-devops-or-local). |
+| `ado_org`, `ado_project` | *(empty)* | `tracker=ado`: organization (`https://dev.azure.com/<org>`) and default project. `/dw:start` asks you to set them when empty. |
+| `ado_type_map` | `bug=Bug;feature=Product Backlog Item\|User Story\|Requirement\|Issue;epic=Feature\|Epic;task=Task` | `tracker=ado`: which work item types mean which dw item type. No match: `/dw:start` asks. |
+| `ado_mcp_servers` | `azure-devops,ado` | MCP servers treated as Azure DevOps for gates 3 and 4. A different name also needs adding to the `hooks/hooks.json` matcher. |
 | `research_root` | *(empty)* | Folder for per-item folders (`<id>-<slug>`). Empty means `<parent of main checkout>/<family>-research`, where family is the checkout folder name up to the first `.` (`my-app` and `my-app.web` share `my-app-research`). It must be outside the main checkout: Claude Code blocks edits to the main checkout from a worktree session. |
 | `protected_branches` | `main,master,develop,release/*` | Edit/Write is blocked on these branches, except for git-ignored files. |
 | `branch_template` | `{prefix}/{id}-{slug}` | Item branch name. `prefix` is `fix` for a bug, else `feature` (`fix/42-null-ref`, `feature/local-3-dark-mode`). |
@@ -55,12 +60,12 @@ Restart the session if hooks or skills do not appear to change. When you change 
 ## Workflow
 ```mermaid
 flowchart TD
-  A["/dw:start #42 | idea"] --> N{issue?}
-  N -->|free text| Q["create GitHub issue (gate 4)<br/>or local item"] --> T
-  N -->|issue| T{type}
+  A["/dw:start #42 | AB#42 | idea"] --> N{item?}
+  N -->|free text| Q["create issue / work item (gate 4)<br/>or local item"] --> T
+  N -->|issue or work item| T{type}
   T -->|bug| B["/dw:investigate<br/>log-analyst · researcher"] --> BO[outcomes.md] -->|"implement option X"| D
   T -->|feature| P["/dw:scope"] --> PO[outcomes.md] -->|single task| D
-  T -->|epic| F["/dw:split → sub-issues (gate 4)"]
+  T -->|epic| F["/dw:split → child items (gate 4)"]
   T -->|task| D["/dw:deliver"]
   D --> G["/dw:grill → spec.md"] --> W[worktree or branch] --> PL["plan mode"] --> G1{{"gate 1: approve plan (ExitPlanMode, once)"}} --> PM[plan.md]
   PM --> TF{test-first?}
@@ -77,26 +82,41 @@ flowchart TD
 
 | Stage | Reads | Writes |
 |---|---|---|
-| start | GitHub issue (or your words) | `spec.md` (`## Source`) |
+| start | GitHub issue or ADO work item (or your words) | `spec.md` (`## Source`) |
 | investigate / scope / split | spec.md Source | `outcomes.md`, `documents/`, `split-draft.md` |
 | grill | spec.md Source, outcomes.md, researcher facts | `spec.md` (`## Decisions`) |
 | plan | spec.md | `plan.md` (frontmatter = run state) |
 | tests → implement → simplify → verify → review | plan.md (+spec, REVIEW.md, repo profile) | diff, locked tests, short contracts |
 | commit / PR | plan.md, test + review results | commit, PR, `history.md` (iteration ledger) |
 
-### Items: GitHub issues or local
-- `/dw:start 42`, `/dw:start #42` or an issue URL reads the issue with `gh` and routes by its type label.
-- `/dw:start add dark mode` (free text) asks once: **create a GitHub issue** (drafted for you, created behind gate 4) or **local item, no issue** (`local-3`). A local item gets the same spec, plan, gates and locks; its commits and PR just carry no issue reference.
-- Item folders are `<research_root>/<id>-<slug>` (`42-dark-mode`, `local-3-dark-mode`).
-- Commits end with `(#42)`; the PR body starts with `Closes #42`, so GitHub links and closes the issue. No issue comments are posted unless you ask.
+### Trackers: GitHub issues, Azure DevOps or local
+The `tracker` option says where numbered items live. Everything else (spec, plan, gates, locks, PRs on GitHub) is the same.
+
+| | `tracker=github` (default) | `tracker=ado` |
+|---|---|---|
+| `/dw:start` takes | `42`, `#42`, issue URL | `12345`, `AB#12345`, `dev.azure.com/.../_workitems/edit/12345` |
+| Read / write with | `gh` (or the GitHub MCP server) — `github-conventions` | Azure DevOps MCP server (or `az boards`) — `ado-conventions` |
+| Type from | labels (`type_labels`) | work item type (`ado_type_map`) |
+| Split creates | sub-issues | child work items + parent link |
+| Commit subject | `<summary> (#42)` | `AB#12345 <summary>` |
+| PR header | `Closes #42` | `[AB#12345](<work item url>)` (linked by the Azure Boards GitHub app) |
+| Shown as | `#42` | `AB#12345` |
+
+- `/dw:start add dark mode` (free text) asks once: **create an issue / work item** (drafted for you, created behind gate 4) or **local item** (`local-3`). A local item gets the same spec, plan, gates and locks; its commits and PR just carry no tracker reference.
+- An explicit ref of the other tracker (`AB#…` while `tracker=github`, or the reverse) makes `/dw:start` ask instead of switching silently.
+- Item folders are `<research_root>/<id>-<slug>` (`42-dark-mode`, `12345-retry-on-timeout`, `local-3-dark-mode`). Use one tracker per research root: ids of the two trackers can collide.
+- No issue / work item comments are posted unless you ask; the commit and PR refs are the linkage.
+- State written by an older ADO-only build of dw (`item.json` with `ado_id`) is read as an ADO item, so items in flight keep working.
+
+**Organisation rules on top.** dw knows generic GitHub and Azure DevOps. Company specifics (required work item fields or states, PR title checks, wiki conventions, extra analysis skills) belong in the repo's `CLAUDE.md` / `.claude/` or in a small companion plugin installed next to dw; the conventions skills tell Claude to follow them.
 
 ## Commands
 | Command | What it does |
 |---|---|
-| `/dw:start <#n\|url\|idea>` | Reads the issue (or creates one / a local item), creates the item folder and `spec.md` (Source), and routes by type, then continues into the next skill itself (a task asks one yes/no approval first). |
-| `/dw:investigate <id>` | Downloads issue attachments, runs analysis in subagents, writes `outcomes.md` with root cause and fix options. No code changes, no issue writes. |
-| `/dw:scope <id>` | Scopes a feature, judges its size, and offers deliver, a split into sub-issues, or a design note. |
-| `/dw:split <id>` | Drafts sub-issues, gets your approval, creates them and links them to the parent (gate 4). |
+| `/dw:start <#n\|AB#n\|url\|idea>` | Reads the issue or work item (or creates one / a local item), creates the item folder and `spec.md` (Source), and routes by type, then continues into the next skill itself (a task asks one yes/no approval first). |
+| `/dw:investigate <id>` | Downloads issue / work item attachments, runs analysis in subagents, writes `outcomes.md` with root cause and fix options. No code changes, no tracker writes. |
+| `/dw:scope <id>` | Scopes a feature, judges its size, and offers deliver, a split into child items, or a design note. |
+| `/dw:split <id>` | Drafts child items, gets your approval, creates them and links them to the parent (sub-issues or ADO parent links, gate 4). |
 | `/dw:grill [target]` | Design interview whose decisions go into `spec.md`. Also usable on any idea. |
 | `/dw:deliver <id> [option X]` | The full delivery pipeline. On an item already `done` it starts the next iteration (old plan archived, `history.md` updated). |
 | `/dw:resume <id>` | Continues an item in a new session from `plan.md`'s phase. |
@@ -108,12 +128,12 @@ flowchart TD
 | `/dw:usage [id]` | Tokens and estimated $ per item (main session + subagents) broken down by stages and areas (from changed files, filterable on the dashboard), with threshold signals, written to `<item>/usage.md` + `usage.json`, plus `<research_root>/usage-dashboard.html` and `usage-help.html`. Config lives in `scripts/usage-config.json` (overridable in `<research_root>/usage-config.local.json`), refreshes automatically at session end (`usage_auto_refresh`), and marks an item merged once its PR in `plan.md` is merged. |
 | `/dw:unlock-tests <reason>` | Removes the test lock of the current checkout (asks you first). The reason is logged in `plan.md`. |
 
-Knowledge skills that Claude loads by itself: `worktree`, `github-conventions`.
+Knowledge skills that Claude loads by itself: `worktree`, `github-conventions`, `ado-conventions`.
 
 ## Agents
 | Agent | Model | May edit | Returns |
 |---|---|---|---|
-| researcher | sonnet | – | cited facts (code, issues via read-only `gh`) |
+| researcher | sonnet | – | cited facts (code, issues via read-only `gh`, work items via read-only ADO MCP tools) |
 | complexity-estimator | haiku | – | size class + ambiguity flags as JSON (`estimate.json`, used by `/dw:usage`) |
 | log-analyst | sonnet | `documents/log-analysis.md` | timeline, anomalies, suspect code from logs/OTEL traces |
 | test-author | sonnet | test files only | tests and their fail/pass reason |
@@ -158,8 +178,8 @@ Limits: no cross-repo merge ordering and no `gh stack` spanning repos.
 |---|---|---|
 | 1 plan | `ExitPlanMode` approval (recorded once by a hook); `set-phase approved` without it; phase jumps out of pre-approval | no code before you approve the plan |
 | 2 commit | `git commit`, `merge`, `cherry-pick`, `revert`, `pull` without `--ff-only` | you see what is committed |
-| 3 code on GitHub | `git push`, `gh pr`/`stack`/`release`/`repo`/`workflow` writes, other `gh api` writes, GitHub MCP PR/repo writes | nothing leaves your machine unasked |
-| 4 tracker | `gh issue`/`label`/`project item` writes, `gh api` writes to `/issues`, `/labels`, `/milestones`, sub-issues, issue GraphQL mutations, GitHub MCP issue writes | issues are the source of truth |
+| 3 code on GitHub | `git push`, `gh pr`/`stack`/`release`/`repo`/`workflow` writes, other `gh api` writes, GitHub MCP PR/repo writes; also `az repos`/`az pipelines` writes and ADO MCP repo/PR/pipeline writes | nothing leaves your machine unasked |
+| 4 tracker | `gh issue`/`label`/`project item` writes, `gh api` writes to `/issues`, `/labels`, `/milestones`, sub-issues, issue GraphQL mutations, GitHub MCP issue writes; `az boards`/`az devops wiki`/`az devops invoke`/`az rest` writes, `curl`/`Invoke-RestMethod` writes to `dev.azure.com`, ADO MCP work item/wiki writes | issues and work items are the source of truth |
 | discards | `reset --hard`, `restore`, `clean -f`, `stash drop`, `branch -D`, `rebase`, `worktree remove --force`, forced `switch`/`checkout` | they lose work |
 
 ## Review triage
@@ -179,7 +199,7 @@ Considered and rejected: letting the implementer run the locked tests while codi
 |---|---|
 | `guard-edit.js` (Edit/Write/NotebookEdit) | **Deny:** edits on protected branches (git-ignored files allowed); outside the active item's worktree (checkouts bound with `bind-repo` count as inside); code edits before `phase: approved` (fails closed); plan.md phase edits that skip gate 1; locked tests (anyone); tests by implementer/simplifier; production code by test-author; files outside the diff by simplifier; anything inside `.git`; anything but its `<item>/runs/` report by test-runner. **Ask:** edits to `.claude/dw.json`. |
 | `gate-bash.js` (Bash/PowerShell) | **Ask:** gates 1-4 and discards (table above), test unlock, `dw-state.js clear`. Looks inside `bash -c`, `pwsh -Command`/`-EncodedCommand`, `cmd /c` and `eval`. **Deny:** test commands for implementer/simplifier; `git commit` while a locked test differs from its locked hash; shell writes to `<git-dir>/dw/` state. |
-| `gate-mcp.js` (GitHub MCP tools) | Known read verbs → allow; writes → ask (issue tools gate 4, PR/repo tools gate 3); anything unknown → ask. |
+| `gate-mcp.js` (GitHub and Azure DevOps MCP tools) | Known read verbs → allow; writes → ask (issue / work item / wiki tools gate 4, PR/repo/pipeline tools gate 3); anything unknown → ask. |
 | `plan-approved.js` (PostToolUse `ExitPlanMode`) | Records the plan-mode approval as gate 1, so the plan is approved once. |
 | `session-start.js` | Titles the session with the worktree branch and announces an active item (and its bound repos). |
 | `usage-refresh.js` (SessionEnd) | Refreshes the bound item's usage stats and the dashboard when `usage_auto_refresh` is on. No tokens used. |
