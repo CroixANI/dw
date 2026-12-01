@@ -1,11 +1,11 @@
 # Split — {{REF}}: {{TITLE}}
 
-| # | Sub-issue | Issue | Linked to parent |
+| # | Child | Ref | Linked to parent |
 |---|---|---|---|
-| 1 | {{title}} | #{{n}} | ✅ sub-issue / ☑ task list |
+| 1 | {{title}} | #{{n}} or AB#{{n}} | ✅ sub-issue or parent link / ☑ task list |
 
 ## Deviations from the draft (user edits during approval)
 - ...
 
 ## Next
-{{/dw:start #<n> per sub-issue; design notes if needed}}
+{{/dw:start <ref> per child; design notes if needed}}

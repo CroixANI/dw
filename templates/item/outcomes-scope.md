@@ -13,5 +13,5 @@
 - ...
 
 ## Scope judgment
-**Size:** single-task | multi-task | large   **Design note:** {{docs/design/<id>-<slug>.md in the PR | issue comment (link) | not created | declined}}
-**Next:** /dw:deliver {{ID}} | /dw:split {{ID}} (sub-issues)
+**Size:** single-task | multi-task | large   **Design note:** {{docs/design/<id>-<slug>.md in the PR | issue / work item comment (link) | not created | declined}}
+**Next:** /dw:deliver {{ID}} | /dw:split {{ID}} (sub-issues or child work items)

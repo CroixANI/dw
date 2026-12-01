@@ -342,6 +342,56 @@ test('powershell tool: Invoke-RestMethod PATCH to a GitHub issue asks (gate 4)',
   assert.match(r.reason, /gate 4/);
 });
 
+test('powershell tool: Invoke-RestMethod PATCH to ADO asks (gate 4)', () => {
+  for (const cmd of [
+    'Invoke-RestMethod -Method Patch -Uri "https://dev.azure.com/org/_apis/wit/workitems/1?api-version=7.1" -Body $b',
+    'Invoke-RestMethod -Method:Patch -Uri "https://dev.azure.com/org/_apis/wit/workitems/1?api-version=7.1" -Body $b',
+  ]) {
+    const r = run('gate-bash.js', bash(cmd, undefined, wt, 'PowerShell'));
+    assert.strictEqual(r.decision, 'ask', cmd);
+    assert.match(r.reason, /gate 4.*Azure DevOps/, cmd);
+  }
+});
+
+for (const [cmd, want, re] of [
+  ['az boards work-item show --id 123', 'none'],
+  ['az boards query --wiql "SELECT [System.Id] FROM workitems"', 'none'],
+  ['az repos show --repository update', 'none'],
+  ['az pipelines list --name run', 'none'],
+  ['az devops wiki page show --path /x --wiki w', 'none'],
+  ['az devops invoke --area wit --resource workitems --http-method GET', 'none'],
+  ['az boards work-item update --id 123 --state Active', 'ask', /gate 4/],
+  ['az boards work-item create --type Task --title "Secret title"', 'ask', /gate 4/],
+  ['az boards work-item relation add --id 1 --relation-type parent --target-id 2', 'ask', /gate 4/],
+  ['az boards iteration team set-default-iteration --team t --id i', 'ask', /gate 4/],
+  ['az devops wiki page update --path /x --wiki w --file-path f.md', 'ask', /gate 4/],
+  ['az devops invoke --area wit --resource workitems --http-method PATCH', 'ask', /gate 4/],
+  ['az devops project create --name foo', 'ask', /gate 3/],
+  ['az rest --method patch --uri https://dev.azure.com/org/_apis/wit/workitems/1', 'ask', /gate 4/],
+  ['az rest -m post --uri https://dev.azure.com/org/_apis/wit/workitems/$Task', 'ask', /gate 4/],
+  ['az rest --uri https://dev.azure.com/org/_apis/wit/attachments/abc -o json', 'none'],
+  ['az rest --method get --resource 499b84ac-1321-427f-aa17-267ca6975798 --uri "https://dev.azure.com/org/_apis/wit/attachments/abc?fileName=a%20b.log&api-version=7.1" --output-file "/tmp/a b.log"', 'none'],
+  ['az repos pr create --title x', 'ask', /gate 3/],
+  ['az repos ref lock --name heads/main --repository r', 'ask', /gate 3/],
+  ['az repos ref unlock --name heads/main --repository r', 'ask', /gate 3/],
+  ['az pipelines run --name ci', 'ask', /gate 3/],
+  ['az pipelines build cancel --id 123', 'ask', /gate 3/],
+  ['az account get-access-token --resource 499b84ac-1321-427f-aa17-267ca6975798', 'none'],
+  ['bash -c "az boards work-item update --id 123 --state Active"', 'ask', /gate 4/],
+  ['curl -fsSL -X POST https://dev.azure.com/org/p/_apis/wit/workitems/$Task -d @b.json', 'ask', /gate 4.*Azure DevOps/],
+  ['curl -d@body.json https://dev.azure.com/org/p/_apis/wit/workitems/$Task', 'ask', /gate 4.*Azure DevOps/],
+  ['curl -X POST https://org.visualstudio.com/p/_apis/wit/workitems/$Task -d @b.json', 'ask', /gate 4.*Azure DevOps/],
+  ['curl -X PATCH https://ado.corp.local/tfs/DefaultCollection/proj/_apis/wit/workitems/1?api-version=6.0 -d @b.json', 'ask', /gate 4.*Azure DevOps/],
+  ['curl -X POST https://api.github.com/repos/o/r/pulls -d \'{"body":"[AB#1](https://dev.azure.com/org/p/_workitems/edit/1)"}\'', 'ask', /gate 3.*to GitHub/],
+]) {
+  test(`bash ado: ${want.padEnd(4)} ${cmd}`, () => {
+    const r = run('gate-bash.js', bash(cmd));
+    assert.strictEqual(r.decision, want, r.reason);
+    if (re) assert.match(r.reason, re);
+    if (cmd.includes('Secret title')) assert.doesNotMatch(r.reason, /secret title/i);
+  });
+}
+
 test('powershell tool: git commit asks', () => {
   assert.strictEqual(run('gate-bash.js', bash('git commit -m "x"', undefined, wt, 'PowerShell')).decision, 'ask');
 });
@@ -374,6 +424,37 @@ const mcp = [
   ['mcp__memory__memory_write', 'none'],
   ['mcp__githubber__create_issue', 'none'],
   ['mcp__claude_ai_Figma__create_new_file', 'none'],
+  // Azure DevOps MCP (area-first tool names)
+  ['mcp__azure-devops__wit_get_work_item', 'none'],
+  ['mcp__azure-devops__wit_get_work_items_batch_by_ids', 'none'],
+  ['mcp__azure-devops__wit_list_work_item_comments', 'none'],
+  ['mcp__azure-devops__search_workitem', 'none'],
+  ['mcp__azure-devops__search_wiki', 'none'],
+  ['mcp__azure-devops__wiki_get_page', 'none'],
+  ['mcp__azure-devops__wit_my_work_items', 'none'],
+  ['mcp__azure-devops__repo_get_pull_request_by_id', 'none'],
+  ['mcp__azure-devops__repo_list_pull_request_threads', 'none'],
+  ['mcp__azure-devops__pipelines_get_run', 'none'],
+  ['mcp__azure-devops__pipelines_get_run_logs', 'none'],
+  ['mcp__azure-devops__wit_create_work_item', 'ask', /gate 4.*Azure DevOps/],
+  ['mcp__azure-devops__wit_update_work_item', 'ask', /gate 4/],
+  ['mcp__azure-devops__wit_add_work_item_comment', 'ask', /gate 4/],
+  ['mcp__azure-devops__wit_work_items_link', 'ask', /gate 4/],
+  ['mcp__azure-devops__wit_save_query', 'ask', /gate 4/],
+  ['mcp__azure-devops__wit_clone_query', 'ask', /gate 4/],
+  ['mcp__azure-devops__wit_patch_my_work_item', 'ask', /gate 4/],
+  ['mcp__azure-devops__wit_frobnicate_query', 'ask', /gate 4/],
+  ['mcp__azure-devops__create_work_item', 'ask', /gate 4/],
+  ['mcp__azure-devops__wiki_create_or_update_page', 'ask', /gate 4/],
+  ['mcp__azure-devops__repo_create_pull_request', 'ask', /gate 3 - Azure DevOps/],
+  ['mcp__azure-devops__repo_create_pull_request_thread', 'ask', /gate 3 - Azure DevOps/],
+  ['mcp__azure-devops__repo_update_pull_request_status', 'ask', /gate 3 - Azure DevOps/],
+  ['mcp__azure-devops__pipelines_run_pipeline', 'ask', /gate 3/],
+  ['mcp__azure-devops__core_frobnicate', 'ask', /gate 4/],
+  ['mcp__azure_devops__wit_update_work_item', 'ask', /gate 4/],
+  ['mcp__ADO__wit_update_work_item', 'ask', /gate 4/],
+  ['mcp__plugin_x_ado__wit_update_work_item', 'ask', /gate 4/],
+  ['mcp__adobe__create_project', 'none'],
 ];
 for (const [tool, want, re] of mcp) {
   test(`mcp: ${want.padEnd(4)} ${tool}`, () => {
@@ -382,6 +463,16 @@ for (const [tool, want, re] of mcp) {
     if (re) assert.match(r.reason, re);
   });
 }
+
+test('mcp: custom CLAUDE_PLUGIN_OPTION_ADO_MCP_SERVERS gates named server', () => {
+  const r = run(
+    'gate-mcp.js',
+    { hook_event_name: 'PreToolUse', tool_name: 'mcp__myado__wit_update_work_item', cwd: wt, tool_input: {} },
+    { CLAUDE_PLUGIN_OPTION_ADO_MCP_SERVERS: 'myado' }
+  );
+  assert.strictEqual(r.decision, 'ask');
+  assert.match(r.reason, /gate 4.*Azure DevOps/);
+});
 
 // ---------- session-start ----------
 test('session-start: worktree gets branch title and dw context', () => {
@@ -771,13 +862,24 @@ test('dw-state: release-locks after commit removes the lock and notes it in plan
   }
 });
 
-// ---------- GitHub MCP matcher is narrow ----------
-test('hooks.json: MCP gate matcher targets GitHub servers only', () => {
+// ---------- MCP matcher is narrow ----------
+test('hooks.json: MCP gate matcher targets GitHub and Azure DevOps servers only', () => {
   const hooks = JSON.parse(fs.readFileSync(path.join(ROOT, 'hooks', 'hooks.json'), 'utf8')).hooks;
   const entry = hooks.PreToolUse.find((h) => h.hooks.some((x) => x.args && x.args.join(' ').includes('gate-mcp.js')));
   const re = new RegExp('^(?:' + entry.matcher + ')$');
-  for (const t of ['mcp__github__create_issue', 'mcp__plugin_x_github__create_pull_request']) assert.ok(re.test(t), t);
-  for (const t of ['mcp__claude_ai_Figma__create_new_file', 'mcp__memory__memory_write', 'mcp__gitlab__create_issue']) assert.ok(!re.test(t), t);
+  for (const t of [
+    'mcp__github__create_issue',
+    'mcp__GitHub__create_issue',
+    'mcp__plugin_x_github__create_pull_request',
+    'mcp__azure-devops__wit_update_work_item',
+    'mcp__azure_devops__wit_update_work_item',
+    'mcp__Azure-DevOps__wit_update_work_item',
+    'mcp__ADO__wit_update_work_item',
+    'mcp__plugin_x_ado__wit_update_work_item',
+  ]) assert.ok(re.test(t), t);
+  for (const t of ['mcp__claude_ai_Figma__create_new_file', 'mcp__memory__memory_write', 'mcp__gitlab__create_issue', 'mcp__adobe__create_project']) {
+    assert.ok(!re.test(t), t);
+  }
 });
 
 test('hooks.json: ExitPlanMode hook is registered; no SubagentStop (verify-locks + gate 2 hold the lock)', () => {
@@ -1829,7 +1931,7 @@ test('0.2.0+: short descriptions, review budget, PR Proof/secrets check, and rel
   const skillFiles = skillDirs.map((d) => path.join(ROOT, 'skills', d.name, 'SKILL.md'));
   const agentFiles = fs.readdirSync(path.join(ROOT, 'agents')).filter((f) => f.endsWith('.md')).map((f) => path.join(ROOT, 'agents', f));
   const allFiles = [...skillFiles, ...agentFiles];
-  assert.strictEqual(allFiles.length, 24);
+  assert.strictEqual(allFiles.length, 25); // 0.3.0: + ado-conventions
 
   let totalBytes = 0;
   let allDescs = '';
@@ -1871,3 +1973,195 @@ test('0.2.0+: short descriptions, review budget, PR Proof/secrets check, and rel
   assert.notStrictEqual(pkgVer, '0.1.0');
   assert.match(fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8'), new RegExp(`^## ${pkgVer.replace(/\./g, '\\.')}\\b`, 'm'));
 });
+
+// ---------- trackers: github | ado | local ----------
+
+test('tracker: ids accept #42 and AB#42; refs follow the item tracker, then the tracker option', () => {
+  const c = require('../lib/common');
+  assert.strictEqual(c.normId('AB#12345'), '12345');
+  assert.strictEqual(c.normId('ab#7'), '7');
+  assert.strictEqual(c.normId('#42'), '42');
+  assert.strictEqual(c.normId('AB#local-3'), '');
+  assert.strictEqual(c.itemRef({ item_id: '42', tracker: 'github' }), '#42');
+  assert.strictEqual(c.itemRef({ item_id: '42', tracker: 'ado' }), 'AB#42');
+  assert.strictEqual(c.itemRef({ item_id: 'local-3', tracker: 'local' }), 'local-3');
+  const saved = process.env.CLAUDE_PLUGIN_OPTION_TRACKER;
+  try {
+    delete process.env.CLAUDE_PLUGIN_OPTION_TRACKER;
+    assert.strictEqual(c.itemRef({ item_id: '42' }), '#42');
+    process.env.CLAUDE_PLUGIN_OPTION_TRACKER = 'ado';
+    assert.strictEqual(c.itemRef({ item_id: '42' }), 'AB#42');
+    assert.strictEqual(c.defaultTracker(), 'ado');
+    process.env.CLAUDE_PLUGIN_OPTION_TRACKER = 'jira';
+    assert.strictEqual(c.defaultTracker(), 'github');
+  } finally {
+    if (saved === undefined) delete process.env.CLAUDE_PLUGIN_OPTION_TRACKER;
+    else process.env.CLAUDE_PLUGIN_OPTION_TRACKER = saved;
+  }
+});
+
+test('tracker: init takes the tracker option for numeric ids, and legacy {ado_id} state reads as an ADO item', () => {
+  const repo = path.join(tmp, 'boards');
+  const res = path.join(tmp, 'boards-research');
+  fs.mkdirSync(repo, { recursive: true });
+  g(repo, 'init', '-q', '-b', 'main');
+  g(repo, 'config', 'user.email', 'dev@example.com');
+  g(repo, 'config', 'user.name', 'Dev');
+  fs.writeFileSync(path.join(repo, 'a.txt'), 'a\n');
+  g(repo, 'add', '.');
+  g(repo, 'commit', '-q', '-m', 'init');
+  g(repo, 'switch', '-q', '-c', 'feature/12345-retry');
+  const dir = path.join(res, '12345-retry');
+  fs.mkdirSync(dir, { recursive: true });
+  const env = { ...process.env, CLAUDE_PLUGIN_OPTION_TRACKER: 'ado' };
+  const out = JSON.parse(
+    execFileSync('node', [STATE, 'init', '--id', 'AB#12345', '--type', 'task', '--item-dir', dir, '--source-url', 'https://dev.azure.com/o/p/_workitems/edit/12345'], { cwd: repo, encoding: 'utf8', env })
+  );
+  assert.strictEqual(out.item_id, '12345');
+  assert.strictEqual(out.tracker, 'ado');
+  assert.strictEqual(out.source_url, 'https://dev.azure.com/o/p/_workitems/edit/12345');
+  // an explicit --tracker wins over the option
+  const bad = spawnSync('node', [STATE, 'init', '--id', 'local-1', '--tracker', 'ado', '--item-dir', dir], { cwd: repo, encoding: 'utf8', env });
+  assert.notStrictEqual(bad.status, 0);
+  assert.match(bad.stderr, /ADO item needs the work item id/);
+  const other = spawnSync('node', [STATE, 'init', '--id', '99', '--item-dir', dir], { cwd: repo, encoding: 'utf8', env });
+  assert.match(other.stderr, /already bound to AB#12345/);
+  assert.match(other.stderr, /for AB#99/);
+  // explicit --tracker github is preserved in the conflict error too
+  const otherGh = spawnSync('node', [STATE, 'init', '--id', '99', '--tracker', 'github', '--item-dir', dir], { cwd: repo, encoding: 'utf8', env });
+  assert.match(otherGh.stderr, /for #99\b/);
+
+  // item-path strips leading AB#<id> from title; archive accepts AB#<id>
+  const abPath = JSON.parse(
+    execFileSync('node', [STATE, 'item-path', '--id', 'AB#54321', '--title', 'AB#54321: Fix retry', '--root', res], { cwd: repo, encoding: 'utf8', env })
+  );
+  assert.ok(abPath.item_dir.endsWith('/54321-fix-retry'), abPath.item_dir);
+  const abArch = JSON.parse(execFileSync('node', [STATE, 'archive', '--id', 'AB#54321', '--root', res], { cwd: repo, encoding: 'utf8', env }));
+  assert.ok(abArch.archived.endsWith('/archive/54321-fix-retry'), abArch.archived);
+
+  // legacy state written by the ADO-only dw: {ado_id} without item_id/tracker; works with status, find, bind-repo and clear
+  const stateFile = path.join(repo, '.git', 'dw', 'item.json');
+  const legacy = { ado_id: '777', type: 'bug', item_dir: c_norm(dir), worktree: c_norm(repo), branch: 'feature/12345-retry', repo: 'boards' };
+  fs.writeFileSync(stateFile, JSON.stringify(legacy));
+  const st = JSON.parse(execFileSync('node', [STATE, 'status'], { cwd: repo, encoding: 'utf8' }));
+  assert.strictEqual(st.item_id, '777');
+  assert.strictEqual(st.tracker, 'ado');
+  const found = JSON.parse(execFileSync('node', [STATE, 'find', '--id', 'AB#777'], { cwd: repo, encoding: 'utf8' }));
+  assert.strictEqual(found.length, 1);
+  assert.strictEqual(found[0].item_id, '777');
+  const ss = spawnSync('node', [HOOK('session-start.js')], {
+    input: JSON.stringify({ hook_event_name: 'SessionStart', cwd: repo, source: 'startup' }),
+    encoding: 'utf8',
+  });
+  assert.match(JSON.parse(ss.stdout).hookSpecificOutput.additionalContext, /bug AB#777\b/);
+
+  // bind-repo and clear work on legacy {ado_id} state
+  const repo2 = path.join(tmp, 'boards.web');
+  fs.mkdirSync(repo2, { recursive: true });
+  g(repo2, 'init', '-q', '-b', 'main');
+  g(repo2, 'config', 'user.email', 'dev@example.com');
+  g(repo2, 'config', 'user.name', 'Dev');
+  fs.writeFileSync(path.join(repo2, 'b.txt'), 'b\n');
+  g(repo2, 'add', '.');
+  g(repo2, 'commit', '-q', '-m', 'init');
+  g(repo2, 'switch', '-q', '-c', 'feature/777-web');
+  const br = JSON.parse(execFileSync('node', [STATE, 'bind-repo', repo2], { cwd: repo, encoding: 'utf8' }));
+  assert.strictEqual(br.item_id, '777');
+  assert.strictEqual(br.tracker, 'ado');
+  const cl = JSON.parse(execFileSync('node', [STATE, 'clear'], { cwd: repo, encoding: 'utf8' }));
+  assert.strictEqual(cl.cleared, true);
+  assert.strictEqual(cl.unbound.length, 1);
+
+  // explicit --tracker github wins over CLAUDE_PLUGIN_OPTION_TRACKER=ado and --issue-url maps to source_url
+  const ghDir = path.join(res, '42-gh-override');
+  fs.mkdirSync(ghDir, { recursive: true });
+  const ghOut = JSON.parse(
+    execFileSync('node', [STATE, 'init', '--id', '42', '--tracker', 'github', '--issue-url', 'https://github.com/o/r/issues/42', '--item-dir', ghDir], {
+      cwd: repo,
+      encoding: 'utf8',
+      env,
+    })
+  );
+  assert.strictEqual(ghOut.tracker, 'github');
+  assert.strictEqual(ghOut.source_url, 'https://github.com/o/r/issues/42');
+  fs.rmSync(path.join(repo, '.git', 'dw'), { recursive: true, force: true });
+});
+
+test('tracker: dw-usage accepts AB#<id>, formats labels from spec.md / plan.md over global option, falls back cleanly, and puts dw:ado-conventions in ceremony', () => {
+  const usageCfg = JSON.parse(fs.readFileSync(path.join(ROOT, 'scripts', 'usage-config.json'), 'utf8'));
+  assert.ok(usageCfg.stages.ceremony.includes('dw:ado-conventions'), 'dw:ado-conventions missing from stages.ceremony');
+
+  const u = fs.mkdtempSync(path.join(tmp, 'usage-tracker-'));
+  const projects = path.join(u, 'projects');
+  const root = path.join(u, 'app-research');
+  const projDir = path.join(projects, 'app');
+  fs.mkdirSync(projDir, { recursive: true });
+
+  const adoDir = path.join(root, '4711-retry-timeout');
+  const ghDir = path.join(root, '42-dark-mode');
+  const fallbackDir = path.join(root, '99-no-frontmatter');
+  const legacyDir = path.join(root, '77-legacy-usage');
+  for (const d of [adoDir, ghDir, fallbackDir, legacyDir]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(path.join(adoDir, 'spec.md'), '---\nitem_id: 4711\ntracker: ado\nstatus: draft\n---\n# Spec\n');
+  fs.writeFileSync(path.join(ghDir, 'plan.md'), '---\nitem_id: 42\ntracker: github\nphase: done\n---\n# Plan\n');
+  // Legacy usage.json without tracker field preserves its existing label in report
+  fs.writeFileSync(
+    path.join(legacyDir, 'usage.json'),
+    JSON.stringify({ item_id: '77', label: '#77', title: 'legacy usage', status: 'in_progress', total: { usd: 0.1, calls: 1, input: 10, output: 10, cache_read: 0, cache_write: 0 }, by_phase: {}, by_model: {}, context: { peak: 0, avg: 0, heavy_calls: 0, heavy_usd: 0, compactions: { auto: 0, manual: 0 } } })
+  );
+
+  const entry = (id, slug, req) =>
+    JSON.stringify({
+      type: 'assistant',
+      timestamp: '2026-12-01T12:00:00Z',
+      cwd: `/repos/app-worktrees/${id}-${slug}`,
+      requestId: req,
+      message: {
+        id: 'm-' + req,
+        model: 'claude-sonnet-5-5',
+        usage: { input_tokens: 100, output_tokens: 500, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+      },
+    }) + '\n';
+  fs.writeFileSync(path.join(projDir, 's4711.jsonl'), entry('4711', 'retry-timeout', 'r1'));
+  fs.writeFileSync(path.join(projDir, 's42.jsonl'), entry('42', 'dark-mode', 'r2'));
+  fs.writeFileSync(path.join(projDir, 's99.jsonl'), entry('99', 'no-frontmatter', 'r3'));
+
+  const USAGE = path.join(ROOT, 'scripts', 'dw-usage.js');
+  // Run with global tracker=github: AB#4711 input is accepted and labeled AB#4711 from spec.md
+  execFileSync('node', [USAGE, 'item', '--id', 'AB#4711', '--root', root, '--projects-dir', projects], {
+    encoding: 'utf8',
+    env: { ...process.env, CLAUDE_PLUGIN_OPTION_TRACKER: 'github' },
+  });
+  const adoUsage = JSON.parse(fs.readFileSync(path.join(adoDir, 'usage.json'), 'utf8'));
+  assert.strictEqual(adoUsage.item_id, '4711');
+  assert.strictEqual(adoUsage.tracker, 'ado');
+  assert.strictEqual(adoUsage.label, 'AB#4711');
+  assert.match(fs.readFileSync(path.join(adoDir, 'usage.md'), 'utf8'), /# Usage AB#4711\b/);
+
+  // Fallback when no spec.md/plan.md tracker exists: follows CLAUDE_PLUGIN_OPTION_TRACKER=ado
+  execFileSync('node', [USAGE, 'item', '--id', '99', '--root', root, '--projects-dir', projects], {
+    encoding: 'utf8',
+    env: { ...process.env, CLAUDE_PLUGIN_OPTION_TRACKER: 'ado' },
+  });
+  const fbUsage = JSON.parse(fs.readFileSync(path.join(fallbackDir, 'usage.json'), 'utf8'));
+  assert.strictEqual(fbUsage.label, 'AB#99');
+
+  // Run with global tracker=ado: #42 is labeled #42 from plan.md, legacy #77 keeps its label, and dashboard preserves all
+  execFileSync('node', [USAGE, 'refresh', '--id', '#42', '--root', root, '--projects-dir', projects], {
+    encoding: 'utf8',
+    env: { ...process.env, CLAUDE_PLUGIN_OPTION_TRACKER: 'ado' },
+  });
+  const ghUsage = JSON.parse(fs.readFileSync(path.join(ghDir, 'usage.json'), 'utf8'));
+  assert.strictEqual(ghUsage.item_id, '42');
+  assert.strictEqual(ghUsage.tracker, 'github');
+  assert.strictEqual(ghUsage.label, '#42');
+  const dash = fs.readFileSync(path.join(root, 'usage-dashboard.html'), 'utf8');
+  assert.match(dash, /AB#4711/);
+  assert.match(dash, /AB#99/);
+  assert.match(dash, /#42/);
+  assert.match(dash, /#77/);
+});
+
+function c_norm(p) {
+  return require('../lib/common').norm(p);
+}

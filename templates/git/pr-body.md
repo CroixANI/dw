@@ -1,5 +1,7 @@
 Closes #{{ID}} {{· Part of #{{PARENT}} }}{{· Design: [{{DESIGN_TITLE}}]({{DESIGN_URL}}) }}{{· Also: {{repo}}#{{n}} }}
-<!-- Local item: drop "Closes #..."; keep the other segments that exist, or delete this line. Keep "Closes #<id>" on a line of its own so GitHub closes the issue on merge. -->
+<!-- GitHub item: as above; keep "Closes #<id>" on a line of its own so GitHub closes the issue on merge.
+     ADO item (tracker: ado): start the line with "[AB#{{ID}}]({{WORK_ITEM_URL}})" instead of "Closes #...", and "· Parent: [AB#{{PARENT}}]({{PARENT_URL}})" instead of "Part of #..."; never a bare #<id> for a work item.
+     Local item: drop the tracker ref; keep the other segments that exist, or delete this line. -->
 
 ## Why
 

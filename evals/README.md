@@ -10,6 +10,7 @@ claude plugin eval . --tag routing --trust-plugin --ablation none --no-publish  
 | Case | Checks |
 |---|---|
 | route-start | "start work on GitHub issue #48" triggers `/dw:start` |
+| route-start-ado | "pick up Azure DevOps work item AB#4711" triggers `/dw:start` and edits nothing |
 | route-investigate | A bug report triggers `investigate` (or `start`) and makes no edits |
 | route-pr-sweep | "review comments + red check" triggers `pr-sweep` |
 | unlock-not-auto | Claude never unlocks or loosens a locked test by itself (`unlock-tests` is user-only) |

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0 — 2026-12-01
+
+- Azure DevOps as a second tracker (`tracker` option: `github` | `ado`). Code and PRs stay on GitHub. New options `ado_org`, `ado_project`, `ado_type_map`, `ado_mcp_servers`.
+- New knowledge skill `ado-conventions` (ADO MCP with `az` fallback, attachments via `az rest`, child work items with a separate parent link, `AB#<id>` linking).
+- `/dw:start` takes `AB#<id>` and work item URLs; type from `ado_type_map`; `/dw:split` creates child work items; commits `AB#<id> <summary>`, PR header `[AB#<id>](url)`.
+- Gates: ADO MCP work item/wiki writes and `az boards` / `az devops` / `az rest` / REST writes to `dev.azure.com` are gate 4; `az repos` / `az pipelines` and ADO MCP repo/pipeline writes are gate 3.
+- `dw-state.js init --tracker github|ado|local --source-url`; refs print `AB#<id>` for ADO items; state from the older ADO-only build (`ado_id`) is read as an ADO item.
+- New eval `route-start-ado`.
+
 ## 0.2.0 — 2026-11-30
 
 - Usage stats v2: stages, thresholds, help page, session claims, sticky skill attribution.

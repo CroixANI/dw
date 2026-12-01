@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 'use strict';
 // dw run-state helper. State lives in <git-dir>/dw/ of the item's worktree (per worktree, never committed):
-//   item.json          {item_id, tracker, issue_url?, type, item_dir, worktree, branch, repo, created,
+//   item.json          {item_id, tracker, source_url?, type, item_dir, worktree, branch, repo, created,
 //                       bound_repos?: [{path, repo, branch}], primary?: <path>}   (bound_repos on the primary checkout; primary on a bound one)
 //   tests-locked.json  {files: [repo-relative paths], hashes: {path: sha256}, locked_at}
 //   plan-approval.json {at, plan_sha256}  written by hooks/plan-approved.js when the user approves ExitPlanMode
-// Item ids: a GitHub issue number (42, #42 accepted) or a local item (local-3).
+// Item ids: a GitHub issue number (42, #42 accepted), an ADO work item id (12345, AB#12345 accepted) or a local item (local-3).
+// Trackers: github | ado | local. A numeric id takes the plugin option `tracker` unless --tracker says otherwise.
+// Older ADO-only state ({ado_id} instead of {item_id, tracker}) is read as an ADO item (common.readItem).
 // Hand edits inside .git are blocked by guard-edit.js; shell writes to these files by gate-bash.js.
 // gate-bash.js asks the user for: set-phase approved (unless plan-approval.json exists), any jump from a
 // pre-approval phase, unlock-tests and clear.
@@ -13,7 +15,7 @@
 // Usage. Where to run: item-path, next-local-id, profile and archive anywhere in the repo (archive not from inside the item folder or a removed worktree); init and bind-repo in the item's checkout;
 // find in any checkout of the repo; status, repos, verify-locks, release-locks from any checkout bound to the item;
 // lock-tests in the checkout whose tests are locked (or --repo).
-//   node dw-state.js init --id 42 --type bug --item-dir "<research_root>/42-slug" [--tracker github|local] [--issue-url <url>]
+//   node dw-state.js init --id 42 --type bug --item-dir "<research_root>/42-slug" [--tracker github|ado|local] [--source-url <url>]
 //   node dw-state.js item-path --id 42 --title "<title>" [--slug "<short description>"] [--root <dir>]
 //   node dw-state.js next-local-id [--root <dir>]   (next free local-<n> in the research root)
 //   node dw-state.js profile [--repo <checkout>]     (effective repo profile: stacks, test rules, commands; no item needed)
@@ -85,11 +87,11 @@ const TYPES = ['bug', 'feature', 'task', 'epic'];
 function idArg(required) {
   const raw = a.id;
   if (raw === undefined || raw === true) {
-    if (required) fail('needs --id <issue number | local-<n>>');
+    if (required) fail('needs --id <issue number | work item id | local-<n>>');
     return '';
   }
   const id = c.normId(raw);
-  if (!id) fail(`--id must be an issue number (42 or #42) or a local id (local-3), got '${raw}'`);
+  if (!id) fail(`--id must be an issue number (42 or #42), an ADO work item id (12345 or AB#12345) or a local id (local-3), got '${raw}'`);
   return id;
 }
 
@@ -166,10 +168,12 @@ switch (cmd) {
     if (!a['item-dir'] || a['item-dir'] === true) fail('init needs --item-dir');
     const type = String(a.type && a.type !== true ? a.type : 'task').toLowerCase();
     if (!TYPES.includes(type)) fail('--type must be one of: ' + TYPES.join(', '));
-    const tracker = a.tracker && a.tracker !== true ? String(a.tracker) : id.startsWith('local-') ? 'local' : 'github';
-    if (!['github', 'local'].includes(tracker)) fail('--tracker must be github or local');
+    const tracker = a.tracker && a.tracker !== true ? String(a.tracker).toLowerCase() : id.startsWith('local-') ? 'local' : c.defaultTracker();
+    if (!c.TRACKERS.includes(tracker)) fail('--tracker must be one of: ' + c.TRACKERS.join(', '));
     if (tracker === 'local' && !id.startsWith('local-')) fail('a local item needs a local-<n> id (see next-local-id)');
     if (tracker === 'github' && id.startsWith('local-')) fail('a GitHub item needs the issue number as --id');
+    if (tracker === 'ado' && id.startsWith('local-')) fail('an ADO item needs the work item id as --id');
+    const urlArg = [a['source-url'], a['issue-url']].find((u) => u && u !== true);
     if (!info.branch) fail('refusing to bind an item to a detached HEAD; create the item branch first');
     if (c.branchProtected(info.branch)) fail(`refusing to bind an item to protected branch '${info.branch}'`);
     // The item folder switches off the plan gate for everything under it and is auto-allowed for reads/writes: it must be a
@@ -180,9 +184,9 @@ switch (cmd) {
       fail(`--item-dir must be a folder inside the research root (${roots[0] || 'unknown'}), got ${wanted}`);
     }
     if (c.worktrees(info.toplevel).some((w) => c.isInside(c.real(w), wanted))) fail('--item-dir must not be or contain a checkout');
-    const bound = c.readJson(path.join(dir, 'item.json'));
+    const bound = c.readItem(path.join(dir, 'item.json'));
     if (bound && String(bound.item_id) !== id) {
-      fail(`this checkout is already bound to ${c.itemRef(bound)}; use a separate worktree for ${c.itemRef({ item_id: id })} (or 'clear' the old item)`);
+      fail(`this checkout is already bound to ${c.itemRef(bound)}; use a separate worktree for ${c.itemRef({ item_id: id, tracker })} (or 'clear' the old item)`);
     }
     if (bound && bound.item_dir && !c.same(c.real(bound.item_dir), wanted)) {
       fail(`this checkout is already bound to item folder ${bound.item_dir}; refusing to point it elsewhere ('clear' first)`);
@@ -191,7 +195,7 @@ switch (cmd) {
     const item = {
       item_id: id,
       tracker,
-      ...(a['issue-url'] && a['issue-url'] !== true ? { issue_url: String(a['issue-url']) } : {}),
+      ...(urlArg ? { source_url: String(urlArg) } : {}),
       type,
       item_dir: c.norm(path.resolve(String(a['item-dir']))),
       worktree: info.toplevel,
@@ -213,7 +217,7 @@ switch (cmd) {
     // --slug is a short description written by the caller (preferred); else fall back to the cleaned title
     const given = a.slug && a.slug !== true ? String(a.slug) : '';
     const slugFull = (given || String(a.title && a.title !== true ? a.title : ''))
-      .replace(new RegExp('^\\s*#?' + id + '[\\s:_-]*', 'i'), '')
+      .replace(new RegExp('^\\s*(?:ab)?#?' + id + '[\\s:_-]*', 'i'), '')
       .toLowerCase()
       .normalize('NFKD')
       .replace(/[^\x00-\x7f]/g, '')
@@ -316,7 +320,7 @@ switch (cmd) {
     const lockFile = path.join(dir, 'tests-locked.json');
     const prev = c.readJson(lockFile);
     if (fs.existsSync(lockFile)) fs.unlinkSync(lockFile);
-    appendLog(c.readJson(path.join(dir, 'item.json')), `test lock removed (${((prev && prev.files) || []).join(', ')}): ${a.reason}`);
+    appendLog(c.readItem(path.join(dir, 'item.json')), `test lock removed (${((prev && prev.files) || []).join(', ')}): ${a.reason}`);
     print({ unlocked: (prev && prev.files) || [] });
     break;
   }
@@ -406,7 +410,7 @@ switch (cmd) {
   case 'bind-repo': {
     // Bind another checkout (worktree or main) to this item, so one session can edit both repos.
     const { info, dir } = here();
-    const item = c.readJson(path.join(dir, 'item.json'));
+    const item = c.readItem(path.join(dir, 'item.json'));
     if (!item) fail('no active dw item in this checkout; run init first');
     if (!a._[1]) fail('bind-repo needs <path> of the other checkout');
     const target = c.repoInfo(path.resolve(a._[1]));
@@ -420,7 +424,7 @@ switch (cmd) {
       fail(`refusing to bind protected branch '${target.branch}' in ${target.toplevel}; create the item branch there first`);
     }
     const tDir = c.stateDir(target.gitDir);
-    const tItem = c.readJson(path.join(tDir, 'item.json'));
+    const tItem = c.readItem(path.join(tDir, 'item.json'));
     if (tItem && String(tItem.item_id) !== String(item.item_id)) {
       fail(`${target.toplevel} is already bound to ${c.itemRef(tItem)}; use a separate checkout for ${c.itemRef(item)}`);
     }
@@ -428,7 +432,7 @@ switch (cmd) {
     const bound = {
       item_id: item.item_id,
       tracker: item.tracker,
-      ...(item.issue_url ? { issue_url: item.issue_url } : {}),
+      ...(item.source_url || item.issue_url ? { source_url: item.source_url || item.issue_url } : {}),
       type: item.type,
       item_dir: item.item_dir,
       worktree: target.toplevel,
@@ -464,13 +468,13 @@ switch (cmd) {
   }
   case 'clear': {
     const { dir } = here();
-    const item = c.readJson(path.join(dir, 'item.json'));
+    const item = c.readItem(path.join(dir, 'item.json'));
     const unbound = [];
     for (const p of profiles.boundPaths(item)) {
       const ti = c.repoInfo(p);
       if (!ti) continue;
       const td = c.stateDir(ti.gitDir);
-      const bi = c.readJson(path.join(td, 'item.json'));
+      const bi = c.readItem(path.join(td, 'item.json'));
       if (!bi || String(bi.item_id) !== String(item.item_id)) continue; // no longer this item's
       for (const f of ['item.json', 'tests-locked.json', 'plan-approval.json']) removeIfExists(path.join(td, f));
       unbound.push(ti.toplevel);

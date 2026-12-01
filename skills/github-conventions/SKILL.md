@@ -1,10 +1,12 @@
 ---
 name: github-conventions
-description: 'GitHub facts and gotchas for dw (issues, sub-issues, attachments, type labels, linking to commits and PRs). Use whenever a dw skill reads from or writes to GitHub issues.'
+description: 'GitHub facts and gotchas for dw (issues, sub-issues, attachments, type labels, linking to commits and PRs). Use whenever a dw skill reads from or writes to GitHub issues (tracker=github), or calls gh against a repo.'
 user-invocable: false
 ---
 
 # GitHub issue conventions
+
+For items with `tracker: ado` the work item rules are in `ado-conventions`; the `gh` basics below (repo, host, compact output) still apply to code and PRs.
 
 All calls go through `gh` from the **Bash** tool, with `--repo <host/owner/repo>` from `node "${CLAUDE_PLUGIN_ROOT}/scripts/dw-state.js" profile` (`gh_repo`, derived from `origin`; works for github.com and GitHub Enterprise). For `gh api`, pass `--hostname <host>` when the host is not github.com. Keep output compact: always `--json` + `--jq`.
 Reads are free. **Every write to issues, labels, sub-issues or projects is gate 4** (a hook asks the user); show what you are about to write in ≤ 5 lines before the call. The GitHub MCP server, if installed, is gated the same way; prefer `gh`.

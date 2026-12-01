@@ -7,7 +7,7 @@ description: 'Token and estimated-dollar usage of a dw item into usage.md/json p
 
 Read-only on transcripts; writes only inside the research root. Costs are list-price **estimates** (a subscription is not billed per token); prices live in `${CLAUDE_PLUGIN_ROOT}/scripts/usage-prices.json`; areas, stages and thresholds live in `${CLAUDE_PLUGIN_ROOT}/scripts/usage-config.json` (override any key in `<research root>/usage-config.local.json`).
 
-1. Id: the argument (`42` or `local-3`), else the active item (`node "${CLAUDE_PLUGIN_ROOT}/scripts/dw-state.js" status`).
+1. Id: the argument (`42`, `AB#12345` or `local-3`), else the active item (`node "${CLAUDE_PLUGIN_ROOT}/scripts/dw-state.js" status`).
 2. `node "${CLAUDE_PLUGIN_ROOT}/scripts/dw-usage.js" item --id <id> [--root "${user_config.research_root}"]` — writes `<item>/usage.json` + `usage.md` and prints one JSON line including `signals`. Omit `--root` when empty.
    - Work done in the main checkout on the default branch has no id in `cwd`/branch and is guessed from the dominant id of its session; `--session <session id[,id]>` stores an explicit session claim in `usage.json` (wins over the guess).
    - A folder without an item id: `node "${CLAUDE_PLUGIN_ROOT}/scripts/dw-usage.js" item --item-dir <folder> --session <session id[,id]>`.

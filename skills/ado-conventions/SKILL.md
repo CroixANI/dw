@@ -1,0 +1,53 @@
+---
+name: ado-conventions
+description: 'Azure DevOps facts and gotchas for dw when tracker=ado (work items, attachments, child items, comments, AB# linking to GitHub commits and PRs). Use whenever a dw skill reads from or writes to ADO work items.'
+user-invocable: false
+---
+
+# Azure DevOps conventions (tracker = `ado`)
+
+Org `${user_config.ado_org}`, project `${user_config.ado_project}`. If either is empty and not given by a work item URL, stop and ask the user to set it with `/config` (dw plugin options); never guess.
+ADO is the source of truth for work items; the item folder holds working copies that carry the id. Code and pull requests stay on GitHub (see `github-conventions` for `gh`, `pr` for PRs).
+Reads are free. **Every ADO write (work items, links, comments, wiki) is gate 4** (a hook asks the user); show what you are about to write in ≤ 5 lines before the call.
+
+## Tools
+- Prefer the Azure DevOps MCP server (`mcp__azure-devops__*`, or the names in `${user_config.ado_mcp_servers}`): `wit_get_work_item`, `wit_get_work_items_batch_by_ids`, `search_workitem`, `wit_create_work_item`, `wit_update_work_item`, `wit_work_items_link`, `wit_add_work_item_comment`.
+- Fallback: the `az` CLI with the devops extension (`az boards work-item show --id <id> --org https://dev.azure.com/${user_config.ado_org}`), logged in with `az login`. Keep output compact: `--query` / `-o json` and read only the fields you need.
+- Neither available: stop and say what to install (ADO MCP server, or `az extension add --name azure-devops`). Never fall back to scraping the web UI.
+
+## Read a work item
+- Ids: `12345`, `AB#12345` or `https://dev.azure.com/<org>/<project>/_workitems/edit/12345` (also `<org>.visualstudio.com`). A URL gives org and project; if they differ from the options, use the URL's and record it in `spec.md`.
+- Fields: `System.WorkItemType`, `System.Title`, `System.State`, `System.Description`, `Microsoft.VSTS.TCM.ReproSteps` (bugs), `Microsoft.VSTS.Common.AcceptanceCriteria`, `System.Tags`, `System.AreaPath`, `System.IterationPath`. Expand `relations` for parent (`System.LinkTypes.Hierarchy-Reverse`), children (`…-Forward`), attachments and links.
+- Description, repro steps and acceptance criteria are HTML: convert to markdown for `spec.md` `## Source`, trimmed.
+- Comments: `wit_list_work_item_comments` (MCP) — read the latest few only.
+- Unreachable item: stop and report. Never guess a type or content.
+
+## Types
+Map `System.WorkItemType` with `${user_config.ado_type_map}` (`type=Work Item Type|...;...`; default `bug=Bug;feature=Product Backlog Item|User Story|Requirement|Issue;epic=Feature|Epic;task=Task`). No match → ask the user; never guess. When dw creates a child, the child type is the first ADO type of the next level down that exists in the project (Feature/Epic → the `feature` type, e.g. Product Backlog Item; PBI/User Story → Task).
+
+## Attachments
+1. From `relations`, take `rel == "AttachedFile"`; the attachment id is the last segment of `url`, the name is `attributes.name`.
+2. Create `<item>/documents/attachment-<n>/` first, URL-encode `<name>` in the query string (spaces, etc.), and download with the existing `az login` (no PAT prompt, never print a token):
+   `az rest --method get --resource 499b84ac-1321-427f-aa17-267ca6975798 --uri "https://dev.azure.com/<org>/_apis/wit/attachments/<id>?fileName=<url-encoded-name>&api-version=7.1" --output-file "<item>/documents/attachment-<n>/<name>"`
+3. Extract archives into the same folder (`tar -xf` / `unzip -q`, or `Expand-Archive` in PowerShell). Images inlined in the HTML description (`<img src=".../_apis/wit/attachments/...">`) download the same way. Reading is not a write, so no gate.
+
+## Create and edit (gate 4)
+- Create: `wit_create_work_item` (project, type, `System.Title`, `System.Description` as HTML, optional `System.AreaPath`/`System.IterationPath` copied from the parent). It returns the id.
+- Parent link **in a separate call**: `wit_work_items_link` with `type: "parent"` (or `az boards work-item relation add --id <child> --relation-type parent --target-id <parent>`). Setting `System.Parent` at creation does not reliably show on boards. `az boards work-item create` has no `--parent`.
+- State: `az boards work-item update --id <id> --state <state>` (or `wit_update_work_item` on `System.State`). State names differ per process template: read the item's current state and the allowed values; never invent one.
+- Comments: HTML via `wit_add_work_item_comment` (`format: "html"`) or `System.History`, ending with `<p>🤖 Written by <a href="https://claude.ai/code">Claude Code</a></p>`.
+- dw never changes state, assignee, iteration or fields the user did not ask for.
+
+## Linking with GitHub
+- Commit subject: `AB#<id> <imperative summary>`. PR body first line: `[AB#<id>](<work item url>)` (plus `· Parent: [AB#<parent>](<url>)` when there is one). With the Azure Boards GitHub app installed, `AB#<id>` in a commit or PR links them to the work item; `Fixes AB#<id>` in the PR body also moves the item to done on merge — use it only when the user asks.
+- A bare `#<n>` means a GitHub issue or PR, never an ADO item.
+- Do not post PR link or commit SHA comments on the work item unless the user asks: `AB#<id>` is the linkage.
+- Local items (`local-<n>`) have no work item: no ref in commits or PRs. If the user later wants one, create it (gate 4) and add its URL to `spec.md` `## Source`; the item id stays `local-<n>`.
+
+## Gotchas
+- MCP responses for work items with many relations or long HTML are large: ask for the fields you need, and never paste raw HTML into chat.
+- `az boards query --wiql` needs `--org` and `--project` (or `az devops configure --defaults`).
+- `api-version=7.1` works for cloud ADO; an on-premises Azure DevOps Server may need an older version (`6.0`).
+- Rate limits: one batched read (`wit_get_work_items_batch_by_ids`) beats many single reads; never poll in a loop.
+
+A companion plugin or the repo's `CLAUDE.md` may add organisation rules (state names, required fields, PR checks, wiki). Follow them on top of this skill.

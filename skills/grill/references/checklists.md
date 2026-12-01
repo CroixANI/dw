@@ -22,4 +22,4 @@ Repo-specific rules (module boundaries, test levels, naming) live in the repo's 
 - A slower level (integration, end-to-end) only when the behaviour crosses components that fakes cannot cover.
 
 ## Traceability
-- One implementation scope per item unless a split is approved; each PR states its scope and stack dependency; the issue ref (`#<n>`) in commits and the PR body.
+- One implementation scope per item unless a split is approved; each PR states its scope and stack dependency; the item ref (`#<n>` or `AB#<n>`) in commits and the PR body.
