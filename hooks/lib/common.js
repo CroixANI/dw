@@ -61,6 +61,9 @@ const DEFAULTS = {
   github_mcp_servers: 'github',
   branch_template: '{prefix}/{id}-{slug}',
   type_labels: 'bug=bug;epic=epic;feature=enhancement|feature;task=task',
+  tracker: 'github',
+  ado_mcp_servers: 'azure-devops,ado',
+  ado_type_map: 'bug=Bug;feature=Product Backlog Item|User Story|Requirement|Issue;epic=Feature|Epic;task=Task',
 };
 
 function option(key) {
@@ -214,10 +217,18 @@ function readJson(file) {
   }
 }
 
+// item.json, normalised: an older ADO-only dw wrote {ado_id} instead of {item_id, tracker}; read it as an ADO item.
+function readItem(file) {
+  const item = readJson(file);
+  if (!item || typeof item !== 'object') return null;
+  if (item.item_id == null && item.ado_id != null) return { ...item, item_id: String(item.ado_id), tracker: 'ado' };
+  return item;
+}
+
 // item.json of the checkout at dir (null when none is bound)
 function itemAt(dir) {
   const gd = git(dir, ['rev-parse', '--absolute-git-dir']);
-  return gd ? readJson(path.join(stateDir(gd), 'item.json')) : null;
+  return gd ? readItem(path.join(stateDir(gd), 'item.json')) : null;
 }
 
 // Active item for the work tree containing cwd: {item, info, locked: [relpaths]} or null
@@ -225,7 +236,7 @@ function activeItem(cwd) {
   const info = repoInfo(cwd);
   if (!info) return null;
   const dir = stateDir(info.gitDir);
-  const item = readJson(path.join(dir, 'item.json'));
+  const item = readItem(path.join(dir, 'item.json'));
   if (!item) return null;
   const lock = readJson(path.join(dir, 'tests-locked.json'));
   return { item, info, dir, lock, locked: (lock && lock.files) || [] };
@@ -292,18 +303,29 @@ function planPhase(itemDir) {
 
 // ---------- item identity ----------
 
-// Item id: a GitHub issue number ("42") or a local item ("local-3"). Accepts "#42" too.
+// Item id: a GitHub issue number or ADO work item id ("42") or a local item ("local-3"). Accepts "#42" and "AB#42" too.
 const ITEM_ID = /^(\d+|local-\d+)$/;
 function normId(id) {
-  const s = String(id == null ? '' : id).trim().replace(/^#/, '').toLowerCase();
+  const s = String(id == null ? '' : id).trim().replace(/^(#|ab#(?=\d))/i, '').toLowerCase();
   return ITEM_ID.test(s) ? s : '';
 }
 
-// Display reference: "#42" for an issue, "local-3" for a local item.
+const TRACKERS = ['github', 'ado', 'local'];
+// Tracker of numeric items, from the plugin option `tracker` (github | ado); anything else falls back to github.
+function defaultTracker() {
+  return String(option('tracker') || '').toLowerCase() === 'ado' ? 'ado' : 'github';
+}
+
+// Display reference: "#42" for a GitHub issue, "AB#42" for an ADO work item, "local-3" for a local item.
+function idRef(id, tracker) {
+  const s = id != null ? String(id) : '';
+  if (!/^\d+$/.test(s)) return s;
+  return (tracker || defaultTracker()) === 'ado' ? 'AB#' + s : '#' + s;
+}
 function itemRef(item) {
   const id = item && item.item_id != null ? String(item.item_id) : '';
   if (!id) return 'the item';
-  return /^\d+$/.test(id) ? '#' + id : id;
+  return idRef(id, item.tracker);
 }
 
 // ---------- globs ----------
@@ -407,4 +429,8 @@ module.exports = {
   ITEM_ID,
   normId,
   itemRef,
+  idRef,
+  readItem,
+  defaultTracker,
+  TRACKERS,
 };

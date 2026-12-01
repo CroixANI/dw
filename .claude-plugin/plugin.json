@@ -41,6 +41,36 @@
       "description": "Folder for item worktrees. Empty = <parent of main checkout>/<repo>-worktrees.",
       "default": ""
     },
+    "tracker": {
+      "type": "string",
+      "title": "Tracker",
+      "description": "Where work items live: github (GitHub issues via gh) or ado (Azure DevOps work items via the ADO MCP server or az). Code and pull requests are always on GitHub. Local items (local-<n>) work with either.",
+      "default": "github"
+    },
+    "ado_org": {
+      "type": "string",
+      "title": "Azure DevOps organization",
+      "description": "tracker=ado only: organization name in https://dev.azure.com/<org>.",
+      "default": ""
+    },
+    "ado_project": {
+      "type": "string",
+      "title": "Azure DevOps project",
+      "description": "tracker=ado only: default project for work items.",
+      "default": ""
+    },
+    "ado_type_map": {
+      "type": "string",
+      "title": "ADO work item types",
+      "description": "tracker=ado only: maps ADO work item types to dw item types: type=Work Item Type|...;... Types: bug (investigate), feature (scope), epic (split), task (deliver). No match: dw asks.",
+      "default": "bug=Bug;feature=Product Backlog Item|User Story|Requirement|Issue;epic=Feature|Epic;task=Task"
+    },
+    "ado_mcp_servers": {
+      "type": "string",
+      "title": "Azure DevOps MCP servers",
+      "description": "Comma-separated MCP server names gated as Azure DevOps (exact name, or a plugin server ending in _<name>). A name other than azure-devops/ado also needs adding to the hooks.json matcher.",
+      "default": "azure-devops,ado"
+    },
     "type_labels": {
       "type": "string",
       "title": "Issue type labels",

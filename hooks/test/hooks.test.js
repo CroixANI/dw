@@ -1871,3 +1871,75 @@ test('0.2.0+: short descriptions, review budget, PR Proof/secrets check, and rel
   assert.notStrictEqual(pkgVer, '0.1.0');
   assert.match(fs.readFileSync(path.join(ROOT, 'CHANGELOG.md'), 'utf8'), new RegExp(`^## ${pkgVer.replace(/\./g, '\\.')}\\b`, 'm'));
 });
+
+// ---------- trackers: github | ado | local ----------
+
+test('tracker: ids accept #42 and AB#42; refs follow the item tracker, then the tracker option', () => {
+  const c = require('../lib/common');
+  assert.strictEqual(c.normId('AB#12345'), '12345');
+  assert.strictEqual(c.normId('ab#7'), '7');
+  assert.strictEqual(c.normId('#42'), '42');
+  assert.strictEqual(c.normId('AB#local-3'), '');
+  assert.strictEqual(c.itemRef({ item_id: '42', tracker: 'github' }), '#42');
+  assert.strictEqual(c.itemRef({ item_id: '42', tracker: 'ado' }), 'AB#42');
+  assert.strictEqual(c.itemRef({ item_id: 'local-3', tracker: 'local' }), 'local-3');
+  const saved = process.env.CLAUDE_PLUGIN_OPTION_TRACKER;
+  try {
+    delete process.env.CLAUDE_PLUGIN_OPTION_TRACKER;
+    assert.strictEqual(c.itemRef({ item_id: '42' }), '#42');
+    process.env.CLAUDE_PLUGIN_OPTION_TRACKER = 'ado';
+    assert.strictEqual(c.itemRef({ item_id: '42' }), 'AB#42');
+    assert.strictEqual(c.defaultTracker(), 'ado');
+    process.env.CLAUDE_PLUGIN_OPTION_TRACKER = 'jira';
+    assert.strictEqual(c.defaultTracker(), 'github');
+  } finally {
+    if (saved === undefined) delete process.env.CLAUDE_PLUGIN_OPTION_TRACKER;
+    else process.env.CLAUDE_PLUGIN_OPTION_TRACKER = saved;
+  }
+});
+
+test('tracker: init takes the tracker option for numeric ids, and legacy {ado_id} state reads as an ADO item', () => {
+  const repo = path.join(tmp, 'boards');
+  const res = path.join(tmp, 'boards-research');
+  fs.mkdirSync(repo, { recursive: true });
+  g(repo, 'init', '-q', '-b', 'main');
+  g(repo, 'config', 'user.email', 'dev@example.com');
+  g(repo, 'config', 'user.name', 'Dev');
+  fs.writeFileSync(path.join(repo, 'a.txt'), 'a\n');
+  g(repo, 'add', '.');
+  g(repo, 'commit', '-q', '-m', 'init');
+  g(repo, 'switch', '-q', '-c', 'feature/12345-retry');
+  const dir = path.join(res, '12345-retry');
+  fs.mkdirSync(dir, { recursive: true });
+  const env = { ...process.env, CLAUDE_PLUGIN_OPTION_TRACKER: 'ado' };
+  const out = JSON.parse(
+    execFileSync('node', [STATE, 'init', '--id', 'AB#12345', '--type', 'task', '--item-dir', dir, '--source-url', 'https://dev.azure.com/o/p/_workitems/edit/12345'], { cwd: repo, encoding: 'utf8', env })
+  );
+  assert.strictEqual(out.item_id, '12345');
+  assert.strictEqual(out.tracker, 'ado');
+  assert.strictEqual(out.source_url, 'https://dev.azure.com/o/p/_workitems/edit/12345');
+  // an explicit --tracker wins over the option
+  const bad = spawnSync('node', [STATE, 'init', '--id', 'local-1', '--tracker', 'ado', '--item-dir', dir], { cwd: repo, encoding: 'utf8', env });
+  assert.notStrictEqual(bad.status, 0);
+  assert.match(bad.stderr, /ADO item needs the work item id/);
+  const other = spawnSync('node', [STATE, 'init', '--id', '99', '--item-dir', dir], { cwd: repo, encoding: 'utf8', env });
+  assert.match(other.stderr, /already bound to AB#12345/);
+
+  // legacy state written by the ADO-only dw: {ado_id} without item_id/tracker
+  const stateFile = path.join(repo, '.git', 'dw', 'item.json');
+  const legacy = { ado_id: '777', type: 'bug', item_dir: c_norm(dir), worktree: c_norm(repo), branch: 'feature/12345-retry', repo: 'boards' };
+  fs.writeFileSync(stateFile, JSON.stringify(legacy));
+  const st = JSON.parse(execFileSync('node', [STATE, 'status'], { cwd: repo, encoding: 'utf8' }));
+  assert.strictEqual(st.item_id, '777');
+  assert.strictEqual(st.tracker, 'ado');
+  const ss = spawnSync('node', [HOOK('session-start.js')], {
+    input: JSON.stringify({ hook_event_name: 'SessionStart', cwd: repo, source: 'startup' }),
+    encoding: 'utf8',
+  });
+  assert.match(JSON.parse(ss.stdout).hookSpecificOutput.additionalContext, /bug AB#777\b/);
+  fs.rmSync(path.join(repo, '.git', 'dw'), { recursive: true, force: true });
+});
+
+function c_norm(p) {
+  return require('../lib/common').norm(p);
+}

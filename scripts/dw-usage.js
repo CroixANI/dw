@@ -113,7 +113,8 @@ function walkJsonl(projectsDir) {
 // Item id of a transcript entry: the worktree folder (<...>worktrees/<id>-<slug>) or the branch's last segment
 // (default branch_template {prefix}/{id}-{slug}); ids are issue numbers or local-<n>.
 const ID_AT_START = /^(\d+|local-\d+)(?:[-_]|$)/i;
-const ref = (id) => (/^\d+$/.test(String(id)) ? '#' + id : String(id || ''));
+// "#42" (GitHub) or "AB#42" (ADO: plugin option tracker=ado) for numeric ids; local-<n> as is
+const ref = (id) => require('../hooks/lib/common').idRef(String(id || ''));
 
 function idFromEntry(o) {
   const cwd = String(o.cwd || '').replace(/\\/g, '/');
