@@ -592,3 +592,28 @@ test('workflows: all 6 canonical ADO/GitHub workflows exist with valid routing, 
   const planTmpl = fs.readFileSync(path.join(ROOT, 'templates', 'item', 'plan.md'), 'utf8');
   assert.match(planTmpl, /^workflow:/m, 'templates/item/plan.md must declare workflow: in frontmatter');
 });
+
+// ---------- example YAML configs ----------
+
+test('templates: dw.example.yaml and dw-repos.example.yaml parse cleanly with no cleanProfile warnings', () => {
+  const { cleanProfile } = require('../lib/profiles');
+  const load = (name) => {
+    const { value, error } = parseYamlSafe(fs.readFileSync(path.join(ROOT, 'templates', 'repo', name), 'utf8'));
+    assert.strictEqual(error, null, name);
+    return value;
+  };
+  const check = (raw, name) => {
+    const warnings = [];
+    const out = cleanProfile(raw, name, warnings);
+    assert.deepStrictEqual(warnings, [], name);
+    assert.deepStrictEqual(Object.keys(raw).filter((k) => !(k in out)), [], name + ': every field is kept');
+    return out;
+  };
+  const repo = check(load('dw.example.yaml'), 'dw.example.yaml');
+  assert.strictEqual(repo.ado.area_path, 'MyProject\\Backend');
+  assert.strictEqual(repo.ado.parent_id, 12345);
+  assert.ok(new RegExp(repo.test_command_pattern).test('npx playwright test'));
+  const entries = Object.entries(load('dw-repos.example.yaml'));
+  assert.ok(entries.length);
+  for (const [name, entry] of entries) check(entry, 'dw-repos.example.yaml:' + name);
+});

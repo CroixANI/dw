@@ -12,6 +12,13 @@ const { spawnSync, execFileSync } = require('child_process');
 // git call in the fixture (and in the hooks under test) to the plugin's own repo. Start from a clean git env.
 for (const k of Object.keys(process.env)) if (/^GIT_/.test(k)) delete process.env[k];
 
+// The developer's own ~/.claude/dw.yaml and plugin options must not leak into the profiles under test.
+const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'dw-home-'));
+process.env.HOME = fakeHome;
+process.env.USERPROFILE = fakeHome;
+for (const k of Object.keys(process.env)) if (/^CLAUDE_PLUGIN_OPTION_/.test(k)) delete process.env[k];
+process.on('exit', () => fs.rmSync(fakeHome, { recursive: true, force: true }));
+
 const ROOT = path.resolve(__dirname, '..', '..');
 const HOOK = (n) => path.join(ROOT, 'hooks', n);
 const STATE = path.join(ROOT, 'scripts', 'dw-state.js');
@@ -2350,3 +2357,185 @@ test('workflows: dw-state init --workflow, workflows, next-step, and legacy plan
 function c_norm(p) {
   return require('../lib/common').norm(p);
 }
+
+// ---------- YAML configuration layers ----------
+function configFixture() {
+  const mr = fs.realpathSync.native(fs.mkdtempSync(path.join(tmp, 'cfg-')));
+  const repo = path.join(mr, 'cfg');
+  fs.mkdirSync(repo, { recursive: true });
+  g(repo, 'init', '-q', '-b', 'main');
+  g(repo, 'config', 'user.email', 'dev@example.com');
+  g(repo, 'config', 'user.name', 'Dev');
+  fs.writeFileSync(path.join(repo, 'a.txt'), 'x\n');
+  g(repo, 'add', '.');
+  g(repo, 'commit', '-q', '-m', 'init');
+  const write = (file, text) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+    return file;
+  };
+  return {
+    mr,
+    repo,
+    repoCfg: (ext, text) => write(path.join(repo, '.claude', 'dw.' + ext), text),
+    overrideCfg: (ext, text) => write(path.join(mr, 'cfg-research', 'dw-repos.' + ext), text),
+    homeCfg: (text) => write(path.join(mr, 'home', '.claude', 'dw.yaml'), text),
+    profile: (env = {}) => {
+      const home = path.join(mr, 'home');
+      const r = spawnSync('node', [STATE, 'profile'], { cwd: repo, encoding: 'utf8', env: { ...process.env, HOME: home, USERPROFILE: home, ...env } });
+      assert.strictEqual(r.status, 0, r.stderr);
+      return JSON.parse(r.stdout);
+    },
+  };
+}
+
+test('config: .claude/dw.yaml > .json > dw-repos.yaml > ~/.claude/dw.yaml > plugin options > fallback; blocks merge, test rules add up', () => {
+  const f = configFixture();
+  const env = { CLAUDE_PLUGIN_OPTION_TRACKER: 'github', CLAUDE_PLUGIN_OPTION_ADO_ORG: 'env-org', CLAUDE_PLUGIN_OPTION_ADO_PROJECT: 'EnvProject', CLAUDE_PLUGIN_OPTION_TYPE_LABELS: 'bug=defect|crash' };
+
+  const bare = f.profile();
+  assert.strictEqual(bare.has_repo_profile, false);
+  assert.strictEqual(bare.tracker, 'github');
+  assert.deepStrictEqual(bare.ado.type_map.epic, ['Feature', 'Epic']);
+  assert.deepStrictEqual(bare.github.type_labels.feature, ['enhancement', 'feature']);
+  assert.deepStrictEqual(bare.workflow_defaults, { isolation: 'ask', free_text_tracking: 'ask', grill_on_child_tasks: 'skip', default_test_mode: 'ask', security_review: 'always', auto_archive: 'ask', prompt_setup_repo: true });
+
+  const opts = f.profile(env);
+  assert.strictEqual(opts.ado.org, 'env-org');
+  assert.deepStrictEqual(opts.github.type_labels.bug, ['defect', 'crash']);
+  assert.deepStrictEqual(opts.github.type_labels.epic, ['epic'], 'the fallback map fills the other types');
+
+  f.homeCfg('tracker: ado\nado:\n  org: home-org\n  team: HomeTeam\n  wiki:\n    identifier: Home.wiki\n    root_path: /Home\nworkflow_defaults:\n  isolation: branch\n  auto_archive: false\n  prompt_setup_repo: false\nbuild_cmd: make home\nlint_cmd: make lint-home\nformat_cmd: make fmt-home\ntest_cmd: make test-home\ntest_globs: [home/**]\ncopy_untracked: [.env.home]\n');
+  const home = f.profile(env);
+  assert.strictEqual(home.tracker, 'ado', 'a file beats the plugin option');
+  assert.strictEqual(home.ado.org, 'home-org');
+  assert.strictEqual(home.ado.project, 'EnvProject', 'the option fills what files leave out');
+  assert.strictEqual(home.has_repo_profile, false, 'a home file is not a repo profile');
+
+  f.repoCfg('json', JSON.stringify({ build_cmd: 'make json', test_globs: ['json/**'], ado: { project: 'JsonProject' } }));
+  f.overrideCfg('json', JSON.stringify({ cfg: { build_cmd: 'make repos-json', lint_cmd: 'make lint-repos-json', format_cmd: 'make fmt-repos-json', test_globs: ['repos-json/**'] } }));
+  f.overrideCfg('yaml', 'cfg:\n  build_cmd: make repos\n  lint_cmd: make lint-repos\n  ado:\n    org: repos-org\n    area_path: Repos\\Area\n  workflow_defaults:\n    isolation: worktree\n  test_globs: [repos/**]\n  test_command_pattern: \'\\breposcheck\\b\'\nother:\n  build_cmd: not mine\n');
+  const mid = f.profile(env);
+  assert.strictEqual(mid.build_cmd, 'make json', '.claude/dw.json still beats dw-repos.yaml');
+  assert.strictEqual(mid.lint_cmd, 'make lint-repos', 'dw-repos.yaml beats dw-repos.json and the home file');
+  assert.strictEqual(mid.format_cmd, 'make fmt-repos-json');
+  assert.strictEqual(mid.test_cmd, 'make test-home');
+
+  f.repoCfg('yml', 'build_cmd: make yml\nbase_branch: from-yml\n');
+  f.repoCfg('yaml', 'build_cmd: make yaml\nbase_branch:\nado:\n  area_path: MyProject\\Backend\n  parent_id: 12345\n  type_map:\n    task: [Chore]\n  wiki:\n    root_path: /Specs\ngithub:\n  repo: github.com/acme/cfg\n  default_labels: [good first issue]\nworkflow_defaults:\n  default_test_mode: test-first\ntest_globs: [yaml/**]\ntest_command_pattern: \'\\byamlcheck\\b\'\n');
+  const p = f.profile(env);
+  assert.deepStrictEqual(p.warnings, []);
+  assert.strictEqual(p.has_repo_profile, true);
+  assert.strictEqual(p.build_cmd, 'make yaml');
+  assert.strictEqual(p.base, 'from-yml', 'an empty value does not hide a lower layer');
+  assert.deepStrictEqual(p.profile_source, ['.claude/dw.yaml', '.claude/dw.yml', '.claude/dw.json', 'dw-repos.yaml', 'dw-repos.json', '~/.claude/dw.yaml']);
+  assert.deepStrictEqual(
+    { org: p.ado.org, project: p.ado.project, team: p.ado.team, area: p.ado.area_path, parent: p.ado.parent_id },
+    { org: 'repos-org', project: 'JsonProject', team: 'HomeTeam', area: 'MyProject\\Backend', parent: 12345 }
+  );
+  assert.deepStrictEqual(p.ado.wiki, { identifier: 'Home.wiki', root_path: '/Specs' });
+  assert.deepStrictEqual(p.ado.type_map.task, ['Chore']);
+  assert.deepStrictEqual(p.ado.type_map.bug, ['Bug']);
+  assert.strictEqual(p.gh_repo, 'github.com/acme/cfg', 'github.repo sets gh_repo');
+  assert.strictEqual(p.github.repo, 'github.com/acme/cfg');
+  assert.deepStrictEqual(p.github.default_labels, ['good first issue']);
+  assert.strictEqual(p.workflow_defaults.isolation, 'worktree');
+  assert.strictEqual(p.workflow_defaults.default_test_mode, 'test-first');
+  assert.strictEqual(p.workflow_defaults.auto_archive, false);
+  assert.strictEqual(p.workflow_defaults.prompt_setup_repo, false);
+  for (const glob of ['yaml/**', 'json/**', 'repos/**', 'repos-json/**', 'home/**', '**/tests/**']) assert.ok(p.test_globs.includes(glob), glob);
+  const re = new RegExp(p.test_command_pattern, 'i');
+  for (const cmd of ['yamlcheck', 'reposcheck', 'pytest']) assert.ok(re.test(cmd), cmd);
+  assert.deepStrictEqual(p.copy_untracked, ['.env.home']);
+});
+
+test('config: malformed YAML and invalid values warn and fall back; hooks never crash', () => {
+  const f = configFixture();
+  f.repoCfg('yaml', 'tracker: ado\n\tbroken: true\n');
+  f.repoCfg('json', JSON.stringify({ build_cmd: 'make json' }));
+  f.overrideCfg('yaml', 'cfg: just a string\n');
+  const broken = f.profile();
+  assert.strictEqual(broken.tracker, 'github');
+  assert.strictEqual(broken.build_cmd, 'make json');
+  assert.ok(broken.warnings.some((w) => /\.claude\/dw\.yaml: ignored file \(invalid YAML/.test(w)), broken.warnings.join('\n'));
+  assert.ok(broken.warnings.some((w) => /dw-repos\.yaml: ignored entry/.test(w)), broken.warnings.join('\n'));
+
+  f.repoCfg('yaml', [
+    'tracker: jira',
+    'base_branch: {toString: 1}',
+    'stacks: [{toString: 1}]',
+    'copy_untracked: {toString: 1}',
+    'ado:',
+    '  org: "x; rm -rf /"',
+    '  project: \'$(whoami)\'',
+    '  area_path: \'Trailing\\\'',
+    '  parent_id: abc',
+    '  type_map: nope',
+    '  wiki:',
+    '    root_path: ../up',
+    '  colour: red',
+    'github: [a]',
+    'workflow_defaults:',
+    '  isolation: yolo',
+    '  auto_archive: maybe',
+    '  prompt_setup_repo: no',
+    '  security_review: off',
+  ].join('\n'));
+  const p = f.profile({ CLAUDE_PLUGIN_OPTION_TRACKER: 'jira' });
+  assert.strictEqual(p.tracker, 'github');
+  assert.strictEqual(p.ado.org, undefined);
+  assert.strictEqual(p.ado.project, undefined);
+  assert.strictEqual(p.ado.area_path, undefined);
+  assert.strictEqual(p.workflow_defaults.isolation, 'ask');
+  assert.strictEqual(p.workflow_defaults.auto_archive, 'ask');
+  assert.strictEqual(p.workflow_defaults.prompt_setup_repo, true);
+  assert.strictEqual(p.workflow_defaults.security_review, 'off');
+  for (const field of ['tracker', 'base_branch', 'stacks', 'ado.org', 'ado.project', 'ado.area_path', 'ado.parent_id', 'ado.type_map', 'ado.wiki.root_path', 'ado.colour', 'github', 'workflow_defaults.isolation', 'workflow_defaults.auto_archive', 'workflow_defaults.prompt_setup_repo']) {
+    assert.ok(p.warnings.some((w) => w.includes(`ignored ${field} (`)), field + '\n' + p.warnings.join('\n'));
+  }
+
+  f.repoCfg('yaml', 'a: "unterminated\n');
+  assert.strictEqual(run('gate-bash.js', bash('pytest -q', 'implementer', f.repo)).decision, 'deny', 'test protection survives a broken file');
+});
+
+test('config: an invalid value does not hide a valid one from a lower layer', () => {
+  const f = configFixture();
+  fs.writeFileSync(path.join(f.repo, 'package.json'), '{}\n');
+  f.overrideCfg('yaml', 'cfg:\n  single_command_shell: true\n');
+  f.repoCfg('yaml', 'single_command_shell: yes please\nstacks: [Not A Preset]\n');
+  const p = f.profile();
+  assert.strictEqual(p.single_command_shell, true);
+  assert.deepStrictEqual(p.stacks, ['node'], 'preset detection still applies');
+  for (const field of ['single_command_shell', 'stacks']) assert.ok(p.warnings.some((w) => w.includes(`ignored ${field} (`)), field);
+});
+
+test('config: tracker from a config file drives dw-state init and bind-repo accepts a yaml profile', () => {
+  const f = configFixture();
+  f.repoCfg('yaml', 'tracker: ado\n');
+  const wtree = path.join(f.mr, 'cfg-wt');
+  g(f.repo, 'worktree', 'add', '-q', '-b', 'feature/77-x', wtree);
+  fs.mkdirSync(path.join(wtree, '.claude'), { recursive: true });
+  fs.writeFileSync(path.join(wtree, '.claude', 'dw.yaml'), 'tracker: ado\n');
+  const item = path.join(f.mr, 'cfg-research', '77-x');
+  fs.mkdirSync(item, { recursive: true });
+  const r = spawnSync('node', [STATE, 'init', '--id', '77', '--item-dir', item], { cwd: wtree, encoding: 'utf8' });
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.strictEqual(JSON.parse(r.stdout).tracker, 'ado');
+  const profiles = require(path.join(ROOT, 'hooks', 'lib', 'profiles.js'));
+  assert.strictEqual(profiles.knownRepo(wtree), true);
+});
+
+test('hardening: yaml repo profiles are tamper-guarded like the json ones', () => {
+  const files = [
+    path.join(wt, '.claude', 'dw.yaml'),
+    path.join(wt, '.claude', 'dw.yml'),
+    path.join(research, 'dw-repos.yaml'),
+    path.join(research, 'dw-repos.yml'),
+    path.join(fakeHome, '.claude', 'dw.yaml'),
+  ];
+  for (const file of files) assert.strictEqual(run('guard-edit.js', edit(wt, file)).decision, 'ask', file);
+  for (const cmd of ['echo x > .claude/dw.yaml', 'rm .claude/dw.yml', 'echo x >> ~/.claude/dw.yaml', 'sed -i s/a/b/ ../shop-research/dw-repos.yaml', 'cp /tmp/x ../shop-research/dw-repos.yml', `node -e "require('fs').writeFileSync('.claude/dw.yaml','x')"`]) {
+    assert.strictEqual(run('gate-bash.js', bash(cmd)).decision, 'ask', cmd);
+  }
+  assert.strictEqual(run('gate-bash.js', bash('cat .claude/dw.yaml')).decision, 'none');
+});

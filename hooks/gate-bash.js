@@ -363,7 +363,7 @@ function writeTargets(seg, t) {
 
 // the per-checkout state directory: deleting or moving it unbinds the item and switches off every guard
 const DW_DIR = /(^|[\s\\/'"=])\.git[\\/]+dw([\\/'"\s]|$)/i;
-const REPO_PROFILES = /dw-repos\.json|\.claude[\\/]+dw\.json/i;
+const REPO_PROFILES = /dw-repos\.(json|ya?ml)|\.claude[\\/]+dw\.(json|ya?ml)/i;
 
 function checkProtectedWrites(seg, t) {
   const targets = writeTargets(seg, t);
@@ -376,8 +376,8 @@ function checkProtectedWrites(seg, t) {
   if (targets.some((f) => REPO_PROFILES.test(f)) || (SCRIPT_WRITE.test(seg) && REPO_PROFILES.test(seg))) {
     ask(
       'repo profiles',
-      'Changing a dw repo profile (dw-repos.json or .claude/dw.json) from the shell',
-      'It sets test files, test commands and base branches for every item; approve only if you intended that.'
+      'Changing a dw repo profile (dw-repos.* or .claude/dw.* in a repo or your home folder) from the shell',
+      'It sets test files, test commands, base branches, tracker and workflow settings for every item; approve only if you intended that.'
     );
   }
   const scripted = SCRIPT_WRITE.test(seg); // node -e / python -c / pwsh .NET writes: any mention counts

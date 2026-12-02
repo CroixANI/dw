@@ -7,7 +7,7 @@ Principles:
 - **Small orchestrator.** The main session stays small; the heavy work runs in subagents with strict output contracts.
 - **Hooks for rules.** Deterministic rules live in hooks, including the four approval gates, not in prose the model may forget.
 - **Skills for know-how.**
-- **Repo facts stay in the repo.** Commands, test conventions and review rules live in the repo's `CLAUDE.md`, `REVIEW.md` and `.claude/dw.json`.
+- **Repo facts stay in the repo.** Commands, test conventions and review rules live in the repo's `CLAUDE.md`, `REVIEW.md` and `.claude/dw.yaml`.
 
 The repo is a git repo and its own single-plugin marketplace.
 
@@ -46,7 +46,7 @@ When you enable the plugin, it asks for these options. Change them later with `/
 | `usage_auto_refresh` | `true` | Refresh `usage.md`/`usage.json` and the usage dashboard at session end and `/clear` (reads local transcripts only, no tokens). |
 
 ### First run in a repo
-Run `/dw:setup-repo` once per repo (`/dw:start` offers it when the repo has none). It reads the repo (manifests, lockfiles, CI workflows, README, `CLAUDE.md`), proposes the build/test/lint/format commands and the test-file rules, and writes `.claude/dw.json` after you approve. Commit that file. Optionally paste `templates/repo/CLAUDE.additions.md` and `templates/repo/REVIEW.additions.md` into the repo and fill in the `FILL-IN` lines.
+Run `/dw:setup-repo` once per repo (`/dw:start` offers it when the repo has none). It reads the repo (manifests, lockfiles, CI workflows, README, `CLAUDE.md`), proposes the build/test/lint/format commands and the test-file rules, and writes `.claude/dw.yaml` after you approve. Commit that file. Optionally paste `templates/repo/CLAUDE.additions.md` and `templates/repo/REVIEW.additions.md` into the repo and fill in the `FILL-IN` lines.
 
 ### Updating
 After pulling a new version (or merging a change to your local clone):
@@ -124,7 +124,7 @@ The `tracker` option says where numbered items live. Everything else (spec, plan
 | `/dw:commit` | Scoped commit for the item (gate 2). |
 | `/dw:pr [--draft] [--stack]` | Push plus PR, or a `gh stack` of PRs (gate 3). |
 | `/dw:pr-sweep [n]` | One cycle over unresolved review threads and failing checks: fix, test once, push, reply. |
-| `/dw:setup-repo [path]` | Infers the repo profile and writes `.claude/dw.json` after approval. |
+| `/dw:setup-repo [path]` | Infers the repo profile and writes `.claude/dw.yaml` after approval. |
 | `/dw:usage [id]` | Tokens and estimated $ per item (main session + subagents) broken down by stages and areas (from changed files, filterable on the dashboard), with threshold signals, written to `<item>/usage.md` + `usage.json`, plus `<research_root>/usage-dashboard.html` and `usage-help.html`. Config lives in `scripts/usage-config.json` (overridable in `<research_root>/usage-config.local.json`), refreshes automatically at session end (`usage_auto_refresh`), and marks an item merged once its PR in `plan.md` is merged. |
 | `/dw:unlock-tests <reason>` | Removes the test lock of the current checkout (asks you first). The reason is logged in `plan.md`. |
 
@@ -154,10 +154,24 @@ dw's core knows no language. Hooks and agents only use a **repo profile**:
 | `single_command_shell` | `true` for repos whose permission rules allow only one command per Bash call (no `&&`, pipes, `git -C`) |
 
 The profile is resolved in this order:
-1. `.claude/dw.json` in the repo (committed; see `templates/repo/dw.example.json`);
-2. `<research_root>/dw-repos.json`, keyed by repo name, for repos you don't want to commit to (`templates/repo/dw-repos.example.json`);
-3. detected **presets** in `presets/` (v1: `node`, `dotnet`; a repo can match several);
-4. a generic **fallback**: common test folders and file names, and a test-command pattern covering all known runners. It errs on the side of blocking.
+1. `.claude/dw.yaml`, `.yml` or `.json` in the repo (committed; see `templates/repo/dw.example.yaml`);
+2. `<research_root>/dw-repos.yaml`, `.yml` or `.json`, keyed by repo name, for repos you don't want to commit to (`templates/repo/dw-repos.example.yaml`);
+3. `~/.claude/dw.yaml` or `.yml`: your defaults for every repo;
+4. the plugin options `tracker`, `ado_org`, `ado_project`, `ado_type_map`, `type_labels`;
+5. detected **presets** in `presets/` (v1: `node`, `dotnet`; a repo can match several);
+6. a generic **fallback**: common test folders and file names, and a test-command pattern covering all known runners. It errs on the side of blocking.
+
+The same files also carry `tracker`, `ado`, `github` and `workflow_defaults`, so dw stops asking the same questions. `ado`, `github` and `workflow_defaults` are merged key by key across the layers (lists are replaced). Invalid files or values are ignored with a warning. YAML is read by a built-in subset parser (no anchors or multi-line strings).
+
+| `workflow_defaults` key | Values (default first) |
+|---|---|
+| `isolation` | `ask`, `worktree`, `branch` |
+| `free_text_tracking` | `ask`, `tracker`, `local` |
+| `grill_on_child_tasks` | `skip`, `ask`, `always` |
+| `default_test_mode` | `ask`, `test-first`, `code-first` |
+| `security_review` | `always`, `auto`, `off` (accepted and reported; no step reads it yet) |
+| `auto_archive` | `ask`, `true`, `false` |
+| `prompt_setup_repo` | `true`, `false` |
 
 Test rules can only be **added** by a profile file, never removed: an override cannot switch test protection off, and unsafe regexes are dropped with a warning (`dw-state.js profile` shows them).
 
@@ -166,7 +180,7 @@ Test rules can only be **added** by a profile file, never removed: an override c
 ## Multi-repo items
 One item can change several repos (for example `api` and `web`). Which repos is decided in the plan (`## Repos`, `repos:` in the `plan.md` frontmatter), so you approve it once at gate 1. After approval `/dw:deliver` binds the other repo itself:
 1. Finds its main checkout (a sibling folder whose `origin` matches, otherwise asks for the path).
-2. Asks the worktree-or-branch question for it, with the same branch name, and copies the profile's `copy_untracked` files.
+2. Uses its configured `workflow_defaults.isolation` or asks the worktree-or-branch question, with the same branch name, and copies the profile's `copy_untracked` files.
 3. Runs `dw-state.js bind-repo`.
 
 From then on every stage runs once per repo that has changes, with that repo's own profile; commits and PRs are per repo and cross-linked (`prs:` in `plan.md`). `dw-state.js repos` prints every bound repo with its effective profile. Test locks are per checkout; `verify-locks` and `release-locks` cover every bound repo. The edit guard refuses any repo not bound to the item.
@@ -197,7 +211,7 @@ Considered and rejected: letting the implementer run the locked tests while codi
 ## Hooks (`hooks/hooks.json`, node, no npm dependencies)
 | Hook | Rule |
 |---|---|
-| `guard-edit.js` (Edit/Write/NotebookEdit) | **Deny:** edits on protected branches (git-ignored files allowed); outside the active item's worktree (checkouts bound with `bind-repo` count as inside); code edits before `phase: approved` (fails closed); plan.md phase edits that skip gate 1; locked tests (anyone); tests by implementer/simplifier; production code by test-author; files outside the diff by simplifier; anything inside `.git`; anything but its `<item>/runs/` report by test-runner. **Ask:** edits to `.claude/dw.json`. |
+| `guard-edit.js` (Edit/Write/NotebookEdit) | **Deny:** edits on protected branches (git-ignored files allowed); outside the active item's worktree (checkouts bound with `bind-repo` count as inside); code edits before `phase: approved` (fails closed); plan.md phase edits that skip gate 1; locked tests (anyone); tests by implementer/simplifier; production code by test-author; files outside the diff by simplifier; anything inside `.git`; anything but its `<item>/runs/` report by test-runner. **Ask:** edits to `.claude/dw.{yaml,yml,json}` (repo or home) and `dw-repos.{yaml,yml,json}`. |
 | `gate-bash.js` (Bash/PowerShell) | **Ask:** gates 1-4 and discards (table above), test unlock, `dw-state.js clear`. Looks inside `bash -c`, `pwsh -Command`/`-EncodedCommand`, `cmd /c` and `eval`. **Deny:** test commands for implementer/simplifier; `git commit` while a locked test differs from its locked hash; shell writes to `<git-dir>/dw/` state. |
 | `gate-mcp.js` (GitHub and Azure DevOps MCP tools) | Known read verbs → allow; writes → ask (issue / work item / wiki tools gate 4, PR/repo/pipeline tools gate 3); anything unknown → ask. |
 | `plan-approved.js` (PostToolUse `ExitPlanMode`) | Records the plan-mode approval as gate 1, so the plan is approved once. |
@@ -233,7 +247,7 @@ Run state lives in two places:
 - `<git-dir>/dw/`: the item binding, the test lock (hashes ignore CRLF/LF and a BOM) and the recorded plan approval (a hash of the approved plan, compared with plan.md at `set-phase approved`).
 
 ## Cleanup and the archive
-Cleaning up an item (after merge, or whenever you ask to remove its worktree/branch) runs `dw-state.js clear`, the worktree removal, and then `dw-state.js archive --id <id>`, which moves the item folder to `<research_root>/archive/<id>-<slug>`. To pick the item up again, move the folder back to `<research_root>/` yourself; until you do, `item-path` (and so `/dw:start`) refuses that id instead of creating a second folder. Archived items stay on the usage dashboard.
+Cleaning up an item (after merge, or whenever you ask to remove its worktree/branch) runs `dw-state.js clear`, the worktree removal, and then `dw-state.js archive --id <id>`, which moves the item folder to `<research_root>/archive/<id>-<slug>`. To pick the item up again, move the folder back to `<research_root>/` yourself; until you do, `item-path` (and so `/dw:start`) refuses that id instead of creating a second folder. Archived items stay on the usage dashboard. With `workflow_defaults.auto_archive` (default `ask`) dw asks before archiving, or always/never does it.
 
 ## Develop
 ```text

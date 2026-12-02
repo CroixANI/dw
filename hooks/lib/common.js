@@ -67,6 +67,17 @@ const DEFAULTS = {
 };
 
 function option(key) {
+  const v = envOption(key);
+  return v === undefined ? DEFAULTS[key] : v;
+}
+
+// the value the user actually set: no built-in default, and a leftover ${...} placeholder counts as unset
+function explicitOption(key) {
+  const v = envOption(key);
+  return v === undefined || /\$\{[^}]*\}/.test(v) ? undefined : v;
+}
+
+function envOption(key) {
   const candidates = [
     'CLAUDE_PLUGIN_OPTION_' + key.toUpperCase(),
     'CLAUDE_PLUGIN_OPTION_' + key,
@@ -75,7 +86,7 @@ function option(key) {
     const v = process.env[name];
     if (v !== undefined && String(v).trim() !== '') return String(v).trim();
   }
-  return DEFAULTS[key];
+  return undefined;
 }
 
 function listOption(key) {
@@ -399,6 +410,7 @@ module.exports = {
   decide,
   emit,
   option,
+  explicitOption,
   listOption,
   norm,
   same,
