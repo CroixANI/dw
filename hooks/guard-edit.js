@@ -146,7 +146,7 @@ if (active && c.same(active.info.toplevel, fileRepo.toplevel)) {
     deny(
       phase
         ? `plan.md for ${c.itemRef(active.item)} is in phase '${phase}'. Code edits start only after you approve the plan ` +
-            '(gate 1). Finish /dw:grill and the plan, approve it, and /dw:deliver moves the phase to approved.'
+            '(gate 1). Approve the plan in plan mode first so the workflow moves the phase to approved.'
         : `${c.itemRef(active.item)} is bound to this worktree but ${itemDir || '<item folder>'}/plan.md is missing or has no ` +
             '`phase:` in its frontmatter, so plan approval (gate 1) cannot be confirmed. Write plan.md from the template ' +
             '(phase: plan) and get it approved before editing code.'

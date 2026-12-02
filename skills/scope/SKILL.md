@@ -6,15 +6,13 @@ argument-hint: <id>
 
 # /dw:scope $ARGUMENTS
 
-1. **Intake.** Ensure `spec.md` (`## Source`) exists (`/dw:start` steps 1–4).
-2. **Research in a subagent.** One `researcher` call with numbered questions: which modules/entry points are touched, which existing patterns or similar features to follow (`path:line`), contract/persistence/migration impact, config or feature-flag needs, obvious unknowns. Split into 2–3 parallel researchers only when several areas or repos are involved.
-3. **Judge size** from the answers:
-   - **single-task** — one area, existing pattern, one focused PR.
-   - **multi-task** — several steps/PRs, still one design.
-   - **large** — several areas or repos, or a real design decision, or materially more than one task.
-4. **Write `outcomes.md`** from `${CLAUDE_PLUGIN_ROOT}/templates/item/outcomes-scope.md`.
-5. **Offer the next step** (one question):
-   - single-task → ask "Deliver <ref> now?" (`AskUserQuestion`); on Yes invoke `dw:deliver` via the Skill tool (design grilling → plan → build). Do not ask the user to type the command.
-   - multi-task → propose child tasks as a draft in `outcomes.md`; on approval, a GitHub or ADO item hands over to `dw:split` (sub-issues or child work items, gate 4); a local item keeps them as a task list in `outcomes.md` and delivers them one by one.
-   - large → offer a design note: `docs/design/<id>-<slug>.md` committed with the first PR, or a comment on the issue / work item (gate 4). If not large, do not ask about a design note.
-6. **Report:** summary, size, `outcomes.md` path, the offered next step.
+Workflow runner for `${CLAUDE_PLUGIN_ROOT}/workflows/pbi-refine.md`.
+
+1. Read `${CLAUDE_PLUGIN_ROOT}/workflows/pbi-refine.md`.
+2. Execute its steps lazily in order by reading `${CLAUDE_PLUGIN_ROOT}/steps/<step>.md` only when reached:
+   - `intake` (skip if `<item>/spec.md` `## Source` already exists)
+   - `scope-research` (writes `<item>/outcomes.md` and classifies size: `single-task`, `multi-task`, or `large`)
+3. Follow the workflow's size branch:
+   - `single-task` → ask "Deliver `<ref>` now?" (`AskUserQuestion`); on Yes invoke `dw:deliver` via the Skill tool (`<id>`).
+   - `multi-task` / `large` → run `grill` **once** on the PBI (settling shared decisions in PBI `spec.md`) → optional `design-doc` (`large`, Gate 4) → `split-draft` → `split-create` (Gate 4, creating child Tasks/sub-issues carrying parent decisions).
+4. Report summary, size, `outcomes.md` path, and the next step.

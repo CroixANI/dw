@@ -2162,6 +2162,191 @@ test('tracker: dw-usage accepts AB#<id>, formats labels from spec.md / plan.md o
   assert.match(dash, /#77/);
 });
 
+test('workflows: dw-state init --workflow, workflows, next-step, and legacy plan.md fallback', () => {
+  // 1. dw-state.js workflows returns the 6 registered workflows + routing metadata
+  const catalog = JSON.parse(execFileSync('node', [STATE, 'workflows'], { cwd: wt, encoding: 'utf8' }));
+  assert.deepStrictEqual(
+    Object.keys(catalog).sort(),
+    ['bug-fix', 'bug-investigate', 'deliver', 'feature-plan', 'pbi-refine', 'task-implement']
+  );
+  assert.ok(catalog['feature-plan'].ado_types.includes('Feature'));
+  assert.ok(catalog['feature-plan'].github_labels.includes('epic'));
+  assert.ok(catalog['pbi-refine'].ado_types.includes('Product Backlog Item'));
+  assert.ok(catalog['task-implement'].ado_types.includes('Task'));
+  assert.ok(catalog['bug-investigate'].ado_types.includes('Bug'));
+  assert.ok(catalog['bug-investigate'].github_labels.includes('bug'));
+
+  // 2. init --workflow stores workflow in item.json, validates invalid names, and exposes in status/find
+  const wfDir = fs.realpathSync.native(fs.mkdtempSync(path.join(tmp, 'wf-state-')));
+  const repo = path.join(wfDir, 'svc');
+  fs.mkdirSync(repo, { recursive: true });
+  g(repo, 'init', '-q', '-b', 'main');
+  g(repo, 'config', 'user.email', 'dev@example.com');
+  g(repo, 'config', 'user.name', 'Dev');
+  fs.writeFileSync(path.join(repo, 'index.js'), 'module.exports = 1;\n');
+  g(repo, 'add', '.');
+  g(repo, 'commit', '-q', '-m', 'init');
+  g(repo, 'checkout', '-q', '-b', 'feature/501-wf-test');
+  const wfItemDir = path.join(wfDir, 'svc-research', '501-wf-test');
+  fs.mkdirSync(wfItemDir, { recursive: true });
+
+  // Invalid workflow is rejected
+  const bad = spawnSync('node', [STATE, 'init', '--id', '501', '--type', 'task', '--workflow', 'nonexistent', '--item-dir', wfItemDir], {
+    cwd: repo,
+    encoding: 'utf8',
+  });
+  assert.notStrictEqual(bad.status, 0);
+  assert.match(bad.stderr, /--workflow must be one of/);
+
+  // Explicit --workflow task-implement is stored and surfaced by status and find
+  const initOut = JSON.parse(
+    execFileSync('node', [STATE, 'init', '--id', '501', '--type', 'task', '--workflow', 'task-implement', '--item-dir', wfItemDir], {
+      cwd: repo,
+      encoding: 'utf8',
+    })
+  );
+  assert.strictEqual(initOut.workflow, 'task-implement');
+
+  const statusOut = JSON.parse(execFileSync('node', [STATE, 'status'], { cwd: repo, encoding: 'utf8' }));
+  assert.strictEqual(statusOut.workflow, 'task-implement');
+
+  const findOut = JSON.parse(execFileSync('node', [STATE, 'find', '--id', '501'], { cwd: repo, encoding: 'utf8' }));
+  assert.strictEqual(findOut.length, 1);
+  assert.strictEqual(findOut[0].workflow, 'task-implement');
+
+  // 3. next-step before plan.md exists -> current is plan
+  const beforePlan = JSON.parse(execFileSync('node', [STATE, 'next-step'], { cwd: repo, encoding: 'utf8' }));
+  assert.strictEqual(beforePlan.workflow, 'task-implement');
+  assert.strictEqual(beforePlan.current.step, 'plan');
+  assert.strictEqual(beforePlan.current.file, 'steps/plan.md');
+  assert.strictEqual(beforePlan.next.step, 'estimate');
+
+  // 4. next-step with multi-repo approved plan -> bind-repos then estimate (reset_after: true)
+  const planPath = path.join(wfItemDir, 'plan.md');
+  fs.writeFileSync(
+    planPath,
+    '---\nitem_id: 501\ntracker: github\ntype: task\nworkflow: task-implement\nphase: approved\ntest_mode: test-first\nrepos: [api, web]\n---\n# Plan\n'
+  );
+  const multiApproved = JSON.parse(execFileSync('node', [STATE, 'next-step'], { cwd: repo, encoding: 'utf8' }));
+  assert.strictEqual(multiApproved.current.step, 'bind-repos');
+  assert.strictEqual(multiApproved.current.file, 'steps/bind-repos.md');
+  assert.strictEqual(multiApproved.next.step, 'estimate');
+  assert.strictEqual(multiApproved.next.reset_after, true);
+
+  // 4b. After bind-repo, next-step skips bind-repos and moves to estimate from BOTH primary and bound checkouts
+  const webRepo = path.join(wfDir, 'svc.web');
+  fs.mkdirSync(webRepo, { recursive: true });
+  g(webRepo, 'init', '-q', '-b', 'main');
+  g(webRepo, 'config', 'user.email', 'dev@example.com');
+  g(webRepo, 'config', 'user.name', 'Dev');
+  fs.writeFileSync(path.join(webRepo, 'app.js'), 'export default 1;\n');
+  g(webRepo, 'add', '.');
+  g(webRepo, 'commit', '-q', '-m', 'init');
+  g(webRepo, 'checkout', '-q', '-b', 'feature/501-wf-test');
+  const bindOut = JSON.parse(execFileSync('node', [STATE, 'bind-repo', webRepo], { cwd: repo, encoding: 'utf8' }));
+  assert.strictEqual(bindOut.workflow, 'task-implement');
+  for (const dir of [repo, webRepo]) {
+    const afterBind = JSON.parse(execFileSync('node', [STATE, 'next-step'], { cwd: dir, encoding: 'utf8' }));
+    assert.strictEqual(afterBind.workflow, 'task-implement');
+    assert.strictEqual(afterBind.current.step, 'estimate');
+    assert.strictEqual(afterBind.current.reset_after, true);
+    assert.strictEqual(afterBind.next.step, 'red-tests');
+  }
+
+  // 5. next-step with single repo approved plan and estimate.json present -> red-tests (test-first) vs implement (code-first)
+  fs.writeFileSync(path.join(wfItemDir, 'estimate.json'), '{"size":"S"}\n');
+  fs.writeFileSync(
+    planPath,
+    '---\nitem_id: 501\ntracker: github\ntype: task\nworkflow: task-implement\nphase: approved\ntest_mode: test-first\nrepos: [api]\n---\n# Plan\n'
+  );
+  const tfApproved = JSON.parse(execFileSync('node', [STATE, 'next-step'], { cwd: repo, encoding: 'utf8' }));
+  assert.strictEqual(tfApproved.current.step, 'red-tests');
+  assert.strictEqual(tfApproved.next.step, 'implement');
+
+  fs.writeFileSync(
+    planPath,
+    '---\nitem_id: 501\ntracker: github\ntype: task\nworkflow: task-implement\nphase: approved\ntest_mode: code-first\nrepos: [api]\n---\n# Plan\n'
+  );
+  const cfApproved = JSON.parse(execFileSync('node', [STATE, 'next-step'], { cwd: repo, encoding: 'utf8' }));
+  assert.strictEqual(cfApproved.current.step, 'implement');
+  assert.strictEqual(cfApproved.next.step, 'simplify');
+
+  // 6. next-step at phase: simplify in code-first -> next is code-first-tests; at phase: tests -> current is code-first-tests, next is verify
+  fs.writeFileSync(
+    planPath,
+    '---\nitem_id: 501\ntracker: github\ntype: task\nworkflow: task-implement\nphase: simplify\ntest_mode: code-first\nrepos: [api]\n---\n# Plan\n'
+  );
+  const cfSimplify = JSON.parse(execFileSync('node', [STATE, 'next-step'], { cwd: repo, encoding: 'utf8' }));
+  assert.strictEqual(cfSimplify.current.step, 'simplify');
+  assert.strictEqual(cfSimplify.next.step, 'code-first-tests');
+
+  fs.writeFileSync(
+    planPath,
+    '---\nitem_id: 501\ntracker: github\ntype: task\nworkflow: task-implement\nphase: tests\ntest_mode: code-first\nrepos: [api]\n---\n# Plan\n'
+  );
+  const cfTests = JSON.parse(execFileSync('node', [STATE, 'next-step'], { cwd: repo, encoding: 'utf8' }));
+  assert.strictEqual(cfTests.current.step, 'code-first-tests');
+  assert.strictEqual(cfTests.next.step, 'verify');
+
+  // 7. next-step exposes loop metadata on verify/code-review and reset_after on commit
+  fs.writeFileSync(
+    planPath,
+    '---\nitem_id: 501\ntracker: github\ntype: task\nworkflow: bug-fix\nphase: verify\ntest_mode: test-first\nrepos: [api]\n---\n# Plan\n'
+  );
+  const atVerify = JSON.parse(execFileSync('node', [STATE, 'next-step'], { cwd: repo, encoding: 'utf8' }));
+  assert.strictEqual(atVerify.workflow, 'bug-fix');
+  assert.strictEqual(atVerify.current.step, 'verify');
+  assert.deepStrictEqual(atVerify.current.loop, { on: 'FAIL', run: ['implement'], then: 'verify', max: 2 });
+  assert.strictEqual(atVerify.next.step, 'code-review');
+  assert.deepStrictEqual(atVerify.next.loop, { on: 'FIX_NEEDED', run: ['implement', 'verify'], then: 'code-review', max: 1 });
+
+  fs.writeFileSync(
+    planPath,
+    '---\nitem_id: 501\ntracker: github\ntype: task\nworkflow: bug-fix\nphase: commit\ntest_mode: test-first\nrepos: [api]\n---\n# Plan\n'
+  );
+  const atCommit = JSON.parse(execFileSync('node', [STATE, 'next-step'], { cwd: repo, encoding: 'utf8' }));
+  assert.strictEqual(atCommit.current.step, 'commit');
+  assert.strictEqual(atCommit.current.reset_after, true);
+  assert.strictEqual(atCommit.next.step, 'pr');
+
+  // 8. Legacy plan.md + legacy item.json (no workflow field anywhere) falls back to 'deliver'
+  const itemJsonPath = path.join(repo, '.git', 'dw', 'item.json');
+  const legacyItem = JSON.parse(fs.readFileSync(itemJsonPath, 'utf8'));
+  delete legacyItem.workflow;
+  fs.writeFileSync(itemJsonPath, JSON.stringify(legacyItem, null, 2));
+  fs.writeFileSync(
+    planPath,
+    '---\nitem_id: 501\ntracker: github\ntype: task\nphase: implement\ntest_mode: test-first\nrepos: [api]\n---\n# Plan\n'
+  );
+  const legacyStatus = JSON.parse(execFileSync('node', [STATE, 'status'], { cwd: repo, encoding: 'utf8' }));
+  assert.strictEqual(legacyStatus.workflow, 'deliver');
+  const legacyNext = JSON.parse(execFileSync('node', [STATE, 'next-step'], { cwd: repo, encoding: 'utf8' }));
+  assert.strictEqual(legacyNext.workflow, 'deliver');
+  assert.strictEqual(legacyNext.current.step, 'implement');
+  assert.strictEqual(legacyNext.next.step, 'simplify');
+
+  // 8b. Non-strict YAML in plan.md still falls back to c.planPhase so next-step agrees with status
+  fs.writeFileSync(
+    planPath,
+    '---\nitem_id: 501\nphase: implement\n\tbad_tab: true\n---\n# Plan\n'
+  );
+  const tabStatus = JSON.parse(execFileSync('node', [STATE, 'status'], { cwd: repo, encoding: 'utf8' }));
+  const tabNext = JSON.parse(execFileSync('node', [STATE, 'next-step'], { cwd: repo, encoding: 'utf8' }));
+  assert.strictEqual(tabStatus.phase, 'implement');
+  assert.strictEqual(tabNext.phase, 'implement');
+  assert.strictEqual(tabNext.current.step, 'implement');
+
+  // 9. guard-edit pre-approval deny message does not claim /dw:grill is always mandatory
+  fs.writeFileSync(
+    planPath,
+    '---\nitem_id: 501\ntracker: github\ntype: task\nworkflow: task-implement\nphase: plan\n---\n# Plan\n'
+  );
+  const guardRes = run('guard-edit.js', edit(repo, path.join(repo, 'index.js')));
+  assert.strictEqual(guardRes.decision, 'deny');
+  assert.match(guardRes.reason, /Approve the plan in plan mode first so the workflow moves the phase to approved/);
+  assert.doesNotMatch(guardRes.reason, /Finish \/dw:grill/);
+});
+
 function c_norm(p) {
   return require('../lib/common').norm(p);
 }

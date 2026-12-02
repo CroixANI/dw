@@ -7,6 +7,7 @@ const { parseFrontmatter } = require('./yaml');
 
 const PLUGIN_ROOT = path.resolve(__dirname, '../..');
 
+const DEFAULT_WORKFLOW = 'deliver';
 const DEFAULT_PHASES = [
   'intake', 'investigate', 'design', 'plan', 'approved',
   'tests', 'implement', 'simplify', 'verify', 'review',
@@ -187,6 +188,16 @@ function validateWorkflow(workflowRecord, opts = {}) {
   if (typeof fm.summary !== 'string' || fm.summary.trim().length === 0) {
     errors.push(`workflow '${label}': frontmatter 'summary' must be a non-empty string`);
   }
+  if (Object.prototype.hasOwnProperty.call(fm, 'ado_types')) {
+    if (!Array.isArray(fm.ado_types) || !fm.ado_types.every((t) => typeof t === 'string' && t.trim().length > 0)) {
+      errors.push(`workflow '${label}': frontmatter 'ado_types' must be an array of non-empty strings`);
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(fm, 'github_labels')) {
+    if (!Array.isArray(fm.github_labels) || !fm.github_labels.every((l) => typeof l === 'string' && l.trim().length > 0)) {
+      errors.push(`workflow '${label}': frontmatter 'github_labels' must be an array of non-empty strings`);
+    }
+  }
   if (!Array.isArray(fm.steps) || fm.steps.length === 0) {
     errors.push(`workflow '${label}': frontmatter 'steps' must be a non-empty array`);
     return errors;
@@ -207,6 +218,15 @@ function validateWorkflow(workflowRecord, opts = {}) {
       errors.push(`workflow '${label}': steps[${i}].step must be a non-empty string`);
     } else if (!hasStep(s.step)) {
       errors.push(`workflow '${label}': steps[${i}].step '${s.step}' does not resolve to steps/${s.step}.md`);
+    }
+    if (Object.prototype.hasOwnProperty.call(s, 'when') && (typeof s.when !== 'string' || s.when.trim().length === 0)) {
+      errors.push(`workflow '${label}': steps[${i}].when must be a non-empty string`);
+    }
+    if (Object.prototype.hasOwnProperty.call(s, 'skip_when') && (typeof s.skip_when !== 'string' || s.skip_when.trim().length === 0)) {
+      errors.push(`workflow '${label}': steps[${i}].skip_when must be a non-empty string`);
+    }
+    if (Object.prototype.hasOwnProperty.call(s, 'reset_after') && typeof s.reset_after !== 'boolean') {
+      errors.push(`workflow '${label}': steps[${i}].reset_after must be a boolean`);
     }
 
     if (s.step === 'workspace-init' && workspaceInitIdx === -1) workspaceInitIdx = i;
@@ -261,8 +281,167 @@ function validateWorkflow(workflowRecord, opts = {}) {
   return errors;
 }
 
+function workflowCatalog(rootDir = PLUGIN_ROOT) {
+  const workflows = loadWorkflows(rootDir);
+  const out = {};
+  for (const [name, rec] of Object.entries(workflows)) {
+    const fm = rec && rec.frontmatter;
+    if (!isPlainObject(fm)) continue;
+    out[name] = {
+      workflow: fm.workflow || name,
+      summary: fm.summary || '',
+      file: path.relative(rootDir, rec.file).replace(/\\/g, '/'),
+      ado_types: Array.isArray(fm.ado_types) ? fm.ado_types : [],
+      github_labels: Array.isArray(fm.github_labels) ? fm.github_labels : [],
+      steps: Array.isArray(fm.steps) ? fm.steps.map((s) => s && s.step).filter(Boolean) : [],
+    };
+  }
+  return out;
+}
+
+function readPlanMeta(itemDir) {
+  const empty = { exists: false, workflow: null, phase: null, test_mode: null, repos: [], fix_cycles: 0 };
+  if (!itemDir) return empty;
+  const planPath = path.join(itemDir, 'plan.md');
+  if (!fs.existsSync(planPath)) return empty;
+  let fm = null;
+  try {
+    const parsed = parseFrontmatter(fs.readFileSync(planPath, 'utf8'));
+    fm = parsed && isPlainObject(parsed.frontmatter) ? parsed.frontmatter : null;
+  } catch (_) {
+    return { ...empty, exists: true };
+  }
+  if (!fm) return { ...empty, exists: true };
+  const cleanStr = (v) => (typeof v === 'string' && v.trim() ? v.trim().toLowerCase() : null);
+  const repos = Array.isArray(fm.repos)
+    ? fm.repos.filter((r) => r != null).map((r) => String(r).trim()).filter(Boolean)
+    : [];
+  const fixCycles = Number.isInteger(fm.fix_cycles) ? fm.fix_cycles : 0;
+  return {
+    exists: true,
+    workflow: cleanStr(fm.workflow),
+    phase: cleanStr(fm.phase),
+    test_mode: cleanStr(fm.test_mode),
+    repos,
+    fix_cycles: fixCycles,
+  };
+}
+
+function stepEntryApplies(entry, ctx) {
+  if (!entry || typeof entry.step !== 'string') return false;
+  const when = entry.when;
+  if (when === 'multi_repo') {
+    if (ctx.repos.length <= 1) return false;
+    if (ctx.skipSatisfied && ctx.bound_count >= ctx.repos.length - 1) return false;
+  } else if (when === 'test-first') {
+    if (ctx.test_mode === 'code-first') return false;
+  } else if (when === 'code-first') {
+    if (ctx.test_mode !== 'code-first') return false;
+  } else if (when === 'plan_exists_or_done') {
+    if (ctx.phase !== 'done') return false;
+  }
+  if (entry.step === 'estimate' && ctx.skipSatisfied && ctx.has_estimate) return false;
+  return true;
+}
+
+function formatStepDescriptor(entry, stepsMap) {
+  if (!entry) return null;
+  const stepRec = stepsMap && stepsMap[entry.step];
+  const stepPhase = stepRec && stepRec.frontmatter ? stepRec.frontmatter.phase : null;
+  const out = {
+    step: entry.step,
+    file: `steps/${entry.step}.md`,
+    phase: stepPhase,
+    loop: entry.loop || null,
+    reset_after: Boolean(entry.reset_after),
+  };
+  if (entry.gate !== undefined) out.gate = entry.gate;
+  if (entry.when) out.when = entry.when;
+  if (entry.skip_when) out.skip_when = entry.skip_when;
+  return out;
+}
+
+function resolveNextStep(workflowRecord, state = {}, opts = {}) {
+  const rootDir = opts.rootDir || PLUGIN_ROOT;
+  const stepsMap = opts.steps !== undefined ? opts.steps : loadSteps(rootDir);
+  const fm = workflowRecord && workflowRecord.frontmatter;
+  const entries = (fm && Array.isArray(fm.steps)) ? fm.steps : [];
+  const workflowName = (fm && fm.workflow) || (workflowRecord && workflowRecord.name) || DEFAULT_WORKFLOW;
+  const phase = state.phase ? String(state.phase).toLowerCase() : null;
+  const testMode = state.test_mode
+    ? String(state.test_mode).toLowerCase()
+    : (workflowName === 'bug-fix' ? 'test-first' : null);
+  const repos = Array.isArray(state.repos) ? state.repos : [];
+  const boundCount = Number.isInteger(state.bound_count) ? state.bound_count : 0;
+  const hasEstimate = Boolean(state.has_estimate);
+
+  const ctxFor = (skipSatisfied) => ({
+    phase,
+    test_mode: testMode,
+    repos,
+    bound_count: boundCount,
+    has_estimate: hasEstimate,
+    skipSatisfied,
+  });
+
+  const stepPhaseOf = (entry) => {
+    const rec = stepsMap[entry.step];
+    return rec && rec.frontmatter ? rec.frontmatter.phase : null;
+  };
+
+  let currentIdx = -1;
+  if (!phase) {
+    // Bound checkout with no plan.md yet -> start at 'plan' if present, else first step
+    currentIdx = entries.findIndex((e) => e.step === 'plan');
+    if (currentIdx === -1) currentIdx = entries.findIndex((e) => stepEntryApplies(e, ctxFor(false)));
+  } else if (phase === 'approved') {
+    const planIdx = entries.findIndex((e) => e.step === 'plan');
+    const start = planIdx >= 0 ? planIdx + 1 : 0;
+    const ctx = ctxFor(true);
+    for (let i = start; i < entries.length; i++) {
+      if (stepEntryApplies(entries[i], ctx)) {
+        currentIdx = i;
+        break;
+      }
+    }
+  } else {
+    const ctx = ctxFor(false);
+    for (let i = 0; i < entries.length; i++) {
+      if (stepPhaseOf(entries[i]) === phase && stepEntryApplies(entries[i], ctx)) {
+        currentIdx = i;
+        break;
+      }
+    }
+    if (currentIdx === -1) {
+      // Phase not directly represented in this workflow (e.g. 'intake' on deliver): pick first applicable step
+      currentIdx = entries.findIndex((e) => stepEntryApplies(e, ctx));
+    }
+  }
+
+  let nextIdx = -1;
+  if (currentIdx >= 0) {
+    const nextCtx = ctxFor(phase === 'approved');
+    for (let i = currentIdx + 1; i < entries.length; i++) {
+      if (stepEntryApplies(entries[i], nextCtx)) {
+        nextIdx = i;
+        break;
+      }
+    }
+  }
+
+  return {
+    workflow: workflowName,
+    phase,
+    test_mode: testMode,
+    repos,
+    current: currentIdx >= 0 ? formatStepDescriptor(entries[currentIdx], stepsMap) : null,
+    next: nextIdx >= 0 ? formatStepDescriptor(entries[nextIdx], stepsMap) : null,
+  };
+}
+
 module.exports = {
   PLUGIN_ROOT,
+  DEFAULT_WORKFLOW,
   DEFAULT_PHASES,
   REQUIRED_STEP_HEADINGS,
   CODE_EDITING_STEPS,
@@ -272,4 +451,7 @@ module.exports = {
   loadWorkflows,
   validateStep,
   validateWorkflow,
+  workflowCatalog,
+  readPlanMeta,
+  resolveNextStep,
 };
