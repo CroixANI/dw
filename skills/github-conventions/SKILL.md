@@ -19,7 +19,7 @@ Reads are free. **Every write to issues, labels, sub-issues or projects is gate 
 - Linked PRs: `gh pr list --repo <r> --search "<n> in:body" --state all --json number,title,state,url`.
 
 ## Types (labels)
-Personal repos have no issue *types*, so dw maps labels with `${user_config.type_labels}` (`type=label|label;...`; default `bug=bug;epic=epic;feature=enhancement|feature;task=task`). An issue with sub-issues is an `epic`. No match → ask the user; never guess. When dw creates an issue, it adds the first label of the type (creating a missing label is a separate gate-4 write: `gh label create <name>`; ask first).
+Personal repos have no issue *types*, so dw maps labels with `github.type_labels` from `dw-state.js profile` (resolved from `.claude/dw.yaml`, `dw-repos.yaml`, `~/.claude/dw.yaml` and the plugin option). An issue with sub-issues is an `epic`. No match → ask the user; never guess. When dw creates an issue, it adds the first label of the type plus `github.default_labels` (creating a missing label is a separate gate-4 write: `gh label create <name>`; ask first), and `--project "<github.project>"` when set.
 
 ## Attachments
 Files and images in issue bodies/comments are links (`https://github.com/user-attachments/...`, `.../assets/...`, or `https://<host>/<owner>/<repo>/files/...`). Collect them from the body and comments, then download each into `<item>/documents/attachment-<n>/`:

@@ -6,7 +6,7 @@
 //   tests-locked.json  {files: [repo-relative paths], hashes: {path: sha256}, locked_at}
 //   plan-approval.json {at, plan_sha256}  written by hooks/plan-approved.js when the user approves ExitPlanMode
 // Item ids: a GitHub issue number (42, #42 accepted), an ADO work item id (12345, AB#12345 accepted) or a local item (local-3).
-// Trackers: github | ado | local. A numeric id takes the plugin option `tracker` unless --tracker says otherwise.
+// Trackers: github | ado | local. A numeric id takes the configured `tracker` (repo profile, see profiles.js) unless --tracker says otherwise.
 // Older ADO-only state ({ado_id} instead of {item_id, tracker}) is read as an ADO item (common.readItem).
 // Hand edits inside .git are blocked by guard-edit.js; shell writes to these files by gate-bash.js.
 // gate-bash.js asks the user for: set-phase approved (unless plan-approval.json exists), any jump from a
@@ -86,6 +86,9 @@ function here(at) {
 
 const TYPES = ['bug', 'feature', 'task', 'epic'];
 
+// display ref of an id that has no item.json yet: the configured tracker decides #42 vs AB#42
+const ref = (id) => c.idRef(id, profiles.profileFor(process.cwd()).tracker);
+
 // --id value, normalised ("#42" -> "42"); fails on anything else
 function idArg(required) {
   const raw = a.id;
@@ -112,6 +115,10 @@ function profileView(p) {
     format_cmd: p.format_cmd,
     copy_untracked: p.copy_untracked,
     single_command_shell: p.single_command_shell,
+    tracker: p.tracker,
+    ado: p.ado,
+    github: p.github,
+    workflow_defaults: p.workflow_defaults,
     warnings: p.warnings,
   };
 }
@@ -177,7 +184,7 @@ switch (cmd) {
     if (workflowNames.length && !Object.prototype.hasOwnProperty.call(registeredWorkflows, workflow)) {
       fail('--workflow must be one of: ' + workflowNames.join(', '));
     }
-    const tracker = a.tracker && a.tracker !== true ? String(a.tracker).toLowerCase() : id.startsWith('local-') ? 'local' : c.defaultTracker();
+    const tracker = a.tracker && a.tracker !== true ? String(a.tracker).toLowerCase() : id.startsWith('local-') ? 'local' : profiles.profileFor(info.toplevel).tracker;
     if (!c.TRACKERS.includes(tracker)) fail('--tracker must be one of: ' + c.TRACKERS.join(', '));
     if (tracker === 'local' && !id.startsWith('local-')) fail('a local item needs a local-<n> id (see next-local-id)');
     if (tracker === 'github' && id.startsWith('local-')) fail('a GitHub item needs the issue number as --id');
@@ -244,7 +251,7 @@ switch (cmd) {
     // an archived item is never re-created silently: the user moves it back to the root to resume it
     if (!existing) {
       const old = itemFolderIn(path.join(root, ARCHIVE), id);
-      if (old) fail(`${c.itemRef({ item_id: id })} is archived at ${c.norm(path.join(root, ARCHIVE, old))}; move it back to ${c.norm(root)} to resume it`);
+      if (old) fail(`${ref(id)} is archived at ${c.norm(path.join(root, ARCHIVE, old))}; move it back to ${c.norm(root)} to resume it`);
     }
     const dir = path.join(root, existing || [id, slug].filter(Boolean).join('-'));
     fs.mkdirSync(dir, { recursive: true });
@@ -276,7 +283,7 @@ switch (cmd) {
     print({
       repo: p.repo,
       path: info.toplevel,
-      has_repo_profile: fs.existsSync(path.join(info.toplevel, '.claude', 'dw.json')),
+      has_repo_profile: profiles.hasRepoProfile(info.toplevel),
       ...profileView(p),
       test_globs: p.test_globs,
       test_command_pattern: p.test_command_pattern,
@@ -464,7 +471,7 @@ switch (cmd) {
     if (c.same(target.toplevel, info.toplevel)) fail('that is this checkout already');
     if (!target.branch) fail('refusing to bind a detached HEAD in ' + target.toplevel + '; create the item branch there first');
     if (!profiles.knownRepo(target.toplevel) && !c.same(profiles.researchRoot(target.toplevel), profiles.researchRoot(info.toplevel))) {
-      fail(`${target.toplevel} has no repo profile (.claude/dw.json or a dw-repos.json entry) and is not in this item's research family`);
+      fail(`${target.toplevel} has no repo profile (.claude/dw.{yaml,yml,json} or a dw-repos.{yaml,yml,json} entry) and is not in this item's research family`);
     }
     if (c.branchProtected(target.branch)) {
       fail(`refusing to bind protected branch '${target.branch}' in ${target.toplevel}; create the item branch there first`);
@@ -537,7 +544,7 @@ switch (cmd) {
       const item = c.itemAt(t);
       return item && String(item.item_id) === id;
     });
-    if (bound.length) fail(`${c.itemRef({ item_id: id })} is still bound to ${bound.map(c.norm).join(', ')}; run 'clear' there (and remove the worktree) first`);
+    if (bound.length) fail(`${ref(id)} is still bound to ${bound.map(c.norm).join(', ')}; run 'clear' there (and remove the worktree) first`);
     const root = profiles.researchRoot(process.cwd(), a.root);
     if (!root) fail('not in a git repo and no --root given');
     const name = itemFolderIn(root, id);
@@ -559,7 +566,7 @@ switch (cmd) {
       print({ archived: c.norm(path.join(root, ARCHIVE, old)), already: true });
       break;
     }
-    fail(`no item folder for ${c.itemRef({ item_id: id })} in ${c.norm(root)}`);
+    fail(`no item folder for ${ref(id)} in ${c.norm(root)}`);
     break;
   }
   default:

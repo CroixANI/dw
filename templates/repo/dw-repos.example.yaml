@@ -1,0 +1,22 @@
+# Optional personal overrides, for repos where you do not want to commit .claude/dw.yaml. Copy to
+# <research_root>/dw-repos.yaml. Keys are repo names (last segment of the origin URL). Fields are the same as in
+# dw.example.yaml; a repo's own .claude/dw.* wins over this file. test_globs and test_command_pattern only ADD.
+my-api:
+  base_branch: main
+  stacks: [dotnet]
+  test_cmd: dotnet test
+  test_filter_hint: '--filter "FullyQualifiedName~<Class>.<Method>"'
+  tracker: ado
+  ado:
+    org: my-org
+    project: MyProject
+  workflow_defaults:
+    isolation: worktree
+
+my-web:
+  base_branch: develop
+  stacks: [node]
+  copy_untracked: [.env.local]
+  single_command_shell: false
+  github:
+    default_labels: [frontend]

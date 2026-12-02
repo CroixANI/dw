@@ -1,0 +1,53 @@
+# Example .claude/dw.yaml (commit it in the repo; /dw:setup-repo writes it for you). Every field is optional: missing
+# fields come from <research_root>/dw-repos.yaml, ~/.claude/dw.yaml, the plugin options, presets and the fallback.
+# test_globs and test_command_pattern can only ADD to those rules, never switch test protection off.
+tracker: ado # github | ado
+
+ado:
+  org: my-org
+  project: MyProject
+  team: CoreTeam
+  area_path: MyProject\Backend
+  iteration_path: "@CurrentIteration"
+  default_work_item_type: Task
+  parent_id: 12345
+  type_map:
+    epic: [Feature, Epic]
+    feature: [Product Backlog Item, User Story, Requirement, Issue]
+    task: [Task]
+    bug: [Bug]
+  wiki:
+    identifier: MyProject.wiki
+    root_path: /Architecture/Specs
+
+github:
+  repo: github.com/owner/repo
+  project: "Engineering"
+  default_labels: []
+  type_labels:
+    epic: [epic]
+    feature: [feature, enhancement]
+    task: [task]
+    bug: [bug]
+
+workflow_defaults:
+  isolation: worktree            # worktree | branch | ask (default: ask)
+  free_text_tracking: tracker    # tracker | local | ask (default: ask)
+  grill_on_child_tasks: skip     # skip | ask | always, for child tasks with settled parent decisions (default: skip)
+  default_test_mode: ask         # test-first | code-first | ask (default: ask)
+  security_review: always        # always | auto | off (default: always)
+  auto_archive: ask              # true | false | ask (default: ask)
+  prompt_setup_repo: true        # false skips the /dw:start setup prompt
+
+stacks: [node]
+base_branch: main                # default: origin/HEAD
+gh_repo: github.com/owner/repo   # default: the origin URL
+test_globs: ['e2e/**']
+test_command_pattern: '\bplaywright\s+test\b'
+build_cmd: npm run build
+test_cmd: npm test --
+test_filter_hint: 'npx vitest run <file> -t "<test name>"'
+lint_cmd: npx eslint <changed files>
+format_cmd: npx prettier --check <changed files>
+copy_untracked: [.env.local]
+single_command_shell: false

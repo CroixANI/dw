@@ -45,7 +45,7 @@ steps:
 # Workflow: `task-implement`
 
 **Routing:** ADO `Task` · GitHub label `task`, or child sub-issue with settled parent decisions.
-**Key difference from `deliver`:** `grill` is skipped automatically when `intake` inherited settled `Parent decisions:` from a parent PBI/Feature and acceptance criteria are concrete; otherwise runs a short focused technical grill. Never skips `workspace-init` or `plan` (Gate 1).
+**Key difference from `deliver`:** `grill` is skipped automatically when `intake` inherited settled `Parent decisions:` from a parent PBI/Feature and acceptance criteria are concrete; otherwise runs a short focused technical grill. `workflow_defaults.grill_on_child_tasks` (from `dw-state.js profile`) changes the settled case: `skip` (default) skips, `ask` asks one `AskUserQuestion` (Skip (Recommended) / Grill), `always` runs the grill. Never skips `workspace-init` or `plan` (Gate 1).
 
 | Step | Condition / Gate / Loop | Reset | Procedure |
 |---|---|---|---|

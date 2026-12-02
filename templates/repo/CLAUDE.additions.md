@@ -1,7 +1,7 @@
 <!--
 Suggested ADDITIONS to your repo's CLAUDE.md for working with the dw plugin. Paste the sections you need;
 keep the whole file short (about a page). Replace every FILL-IN with real values. Remove this comment block.
-Machine-readable commands for dw (build/test/lint/format, test globs) live in .claude/dw.json; run /dw:setup-repo to create it.
+Machine-readable commands for dw (build/test/lint/format, test globs) live in .claude/dw.yaml; run /dw:setup-repo to create it.
 -->
 
 ## Commands

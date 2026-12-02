@@ -19,7 +19,7 @@ writes: [plan.md, history.md]
    - **Files that change** and **Order of work** (bar: an engineer who never saw the conversation could implement it from the plan alone).
    - **Risks:** what could break, riskiest change, rejected options.
    - **Proof:** exact test commands from the repo profile's `test_cmd` / `test_filter_hint` plus new tests and any manual check.
-   - **Test mode** (recorded with a one-line reason): bug → `test-first` (failing repro test); task/feature → `test-first` when acceptance criteria are concretely testable, else `code-first`. If unclear, ask the user one question.
+   - **Test mode** (recorded with a one-line reason): read `workflow_defaults.default_test_mode` from `S profile`. `test-first` or `code-first`: use it without asking (reason: configured default; the user can still change it at Gate 1). `ask` (default): bug → `test-first` (failing repro test); task/feature → `test-first` when acceptance criteria are concretely testable, else `code-first`. If unclear, ask the user one question.
    - **PR split** (single PR or stacked).
    - **`## Repos` (mandatory):** one line per repo the item edits (`api: ...`, `web: ...`) and `repos: [..]` in the frontmatter. Decide it before `ExitPlanMode` from the spec and one `researcher` lookup (run by you), never guess; one repo is the normal case. A repo that turns up later and is not in `repos:` needs a plan.md edit and a new gate-1 approval before any edit there. Group Files and Proof per repo, each with that repo's own commands.
 3. Present the plan with `ExitPlanMode`. **That approval is Gate 1.** The `plan-approved` hook records it in `<git-dir>/dw/plan-approval.json`.

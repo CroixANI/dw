@@ -4,12 +4,22 @@
 //   build_cmd, test_cmd, test_filter_hint,
 //   lint_cmd, format_cmd                        -> what test-runner / test-author run
 //   base_branch, gh_repo, copy_untracked, single_command_shell
-// Resolution, per field: <checkout>/.claude/dw.json > <research_root>/dw-repos.json {"<repo>": {...}} > detected presets
-// (presets/*.json) > built-in fallback. Test globs and test command patterns are never replaced, only ADDED to the
-// fallback: a profile cannot switch test protection off.
+//   tracker, ado, github, workflow_defaults     -> what skills and steps use instead of asking every time
+// Resolution, per field (highest first):
+//   1. <checkout>/.claude/dw.yaml > dw.yml > dw.json
+//   2. <research_root>/dw-repos.yaml > .yml > .json, entry {"<repo>": {...}}
+//   3. ~/.claude/dw.yaml > dw.yml
+//   4. plugin userConfig (tracker, ado_org, ado_project, ado_type_map, type_labels)
+//   5. detected presets (presets/*.json) > built-in fallback
+// ado, github and workflow_defaults are deep-merged (lists are replaced). Test globs, test command patterns and
+// copy_untracked are never replaced, only ADDED up across all layers: a profile cannot switch test protection off.
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const c = require('./common');
+const { parseYamlSafe } = require('./yaml');
+
+const CONFIG_EXTS = ['yaml', 'yml', 'json']; // highest priority first
 
 const PRESET_DIR = path.join(__dirname, '..', '..', 'presets');
 
@@ -51,11 +61,29 @@ const FALLBACK = {
 
 const TEXT_FIELDS = ['build_cmd', 'test_cmd', 'test_filter_hint', 'lint_cmd', 'format_cmd'];
 
+// Workflow settings when nothing configures them.
+const WORKFLOW_DEFAULTS = {
+  isolation: 'ask',
+  free_text_tracking: 'ask',
+  grill_on_child_tasks: 'skip',
+  default_test_mode: 'ask',
+  security_review: 'always',
+  auto_archive: 'ask',
+  prompt_setup_repo: true,
+};
+
 // ---- validation: profile files can be written by an agent, so every field is checked ----
 const SAFE_BRANCH = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
 const SAFE_GH = /^[A-Za-z0-9.-]+\/[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 const SAFE_NAME = /^[a-z0-9][a-z0-9_-]{0,40}$/;
 const okText = (v) => typeof v === 'string' && v.length > 0 && v.length <= 300 && !/[\r\n]/.test(v);
+// Tracker names (project, area path, label ...) end up in prompts and quoted CLI arguments: no quote, expansion or
+// command characters, no leading '-' (read as an option), no trailing '\' (escapes the closing quote).
+const okLabel = (v) => typeof v === 'string' && v.length <= 200 && /^(?!-)[^\x00-\x1f\x7f"`$;|<>]*[^\x00-\x1f\x7f"`$;|<>\\\s]$/.test(v);
+const SAFE_ORG = /^[A-Za-z0-9][A-Za-z0-9._-]{0,100}$/;
+const isMap = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+// YAML values can be any shape; only plain strings and numbers are ever turned into text
+const plain = (v) => (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean' ? String(v) : '');
 function validPattern(p) {
   try {
     if (typeof p !== 'string' || !p || p.length > 600) return false;
@@ -67,24 +95,139 @@ function validPattern(p) {
   }
 }
 const own = (o, k) => o && Object.prototype.hasOwnProperty.call(o, k);
-const asList = (v) => (Array.isArray(v) ? v : String(v || '').split(/[,;\n]/)).map((s) => String(s).trim()).filter(Boolean);
+const asList = (v) => (Array.isArray(v) ? v : plain(v).split(/[,;\n]/)).map((s) => plain(s).trim()).filter(Boolean);
+
+// ---- tracker and workflow blocks ----
+// A field check returns the cleaned value, or undefined to reject it.
+const label = (v) => (okLabel(plain(v)) ? plain(v) : undefined);
+const matching = (re) => (v) => (re.test(plain(v)) ? plain(v) : undefined);
+const oneOf = (values) => (v) => values.find((x) => String(x) === plain(v).toLowerCase());
+const labelList = (v) => {
+  const all = Array.isArray(v) ? v : [v];
+  return all.every((s) => okLabel(plain(s))) ? all.map(plain) : undefined;
+};
+const wikiPath = (v) => (okLabel(plain(v)) && plain(v).startsWith('/') && !plain(v).split('/').includes('..') ? plain(v) : undefined);
+const itemId = (v) => (/^[1-9]\d{0,11}$/.test(plain(v)) ? Number(v) : undefined);
+const byType = { epic: [labelList, 'a list of names'], feature: [labelList, 'a list of names'], task: [labelList, 'a list of names'], bug: [labelList, 'a list of names'] };
+const NAME = [label, 'a single line without quotes or shell characters'];
+const BLOCKS = {
+  ado: {
+    org: [matching(SAFE_ORG), 'a plain organization name'],
+    project: NAME,
+    team: NAME,
+    area_path: NAME,
+    iteration_path: NAME,
+    default_work_item_type: NAME,
+    parent_id: [itemId, 'a work item number'],
+    type_map: byType,
+    wiki: { identifier: NAME, root_path: [wikiPath, "a wiki path starting with '/'"] },
+  },
+  github: {
+    repo: [matching(SAFE_GH), 'expected host/owner/repo'],
+    project: NAME,
+    default_labels: [labelList, 'a list of label names'],
+    type_labels: byType,
+  },
+  workflow_defaults: {
+    isolation: [oneOf(['worktree', 'branch', 'ask']), 'expected worktree, branch or ask'],
+    free_text_tracking: [oneOf(['tracker', 'local', 'ask']), 'expected tracker, local or ask'],
+    grill_on_child_tasks: [oneOf(['skip', 'ask', 'always']), 'expected skip, ask or always'],
+    default_test_mode: [oneOf(['test-first', 'code-first', 'ask']), 'expected test-first, code-first or ask'],
+    security_review: [oneOf(['always', 'auto', 'off']), 'expected always, auto or off'],
+    auto_archive: [oneOf([true, false, 'ask']), 'expected true, false or ask'],
+    prompt_setup_repo: [oneOf([true, false]), 'expected true or false'],
+  },
+};
+
+// schema entry: [check, expectation] for a value, or a nested schema for a mapping
+function cleanMap(o, schema, at, bad) {
+  if (!isMap(o)) {
+    bad(at, 'expected a mapping');
+    return null;
+  }
+  const out = {};
+  for (const [k, v] of Object.entries(o)) {
+    if (k.startsWith('_') || v === undefined || v === null || v === '') continue;
+    const name = `${at}.${k}`;
+    if (!own(schema, k)) {
+      bad(name, 'unknown field');
+      continue;
+    }
+    const entry = schema[k];
+    const value = Array.isArray(entry) ? entry[0](v) : cleanMap(v, entry, name, bad);
+    if (value === undefined) bad(name, entry[1]);
+    else if (value !== null) out[k] = value;
+  }
+  return out;
+}
+
+// later layers win; mappings are merged key by key, everything else is replaced
+function deepMerge(target, layer) {
+  for (const [k, v] of Object.entries(layer || {})) {
+    if (v === undefined) continue;
+    if (isMap(v)) target[k] = deepMerge(isMap(target[k]) ? target[k] : {}, v);
+    else target[k] = Array.isArray(v) ? [...v] : v;
+  }
+  return target;
+}
+
+// "type=Name|Name;..." (plugin options ado_type_map, type_labels) -> {type: [names]}
+function parseTypeMap(text) {
+  if (!text) return undefined;
+  const out = {};
+  for (const part of text.split(';')) {
+    const [type, names] = part.split('=');
+    const list = String(names || '').split('|').map((s) => s.trim()).filter(Boolean);
+    if (type.trim() && list.length) out[type.trim().toLowerCase()] = list;
+  }
+  return out;
+}
+
+// plugin userConfig as one profile layer: only what is actually set
+function optionLayer(warnings) {
+  const opt = c.explicitOption;
+  return cleanProfile(
+    {
+      tracker: opt('tracker'),
+      ado: { org: opt('ado_org'), project: opt('ado_project'), type_map: parseTypeMap(opt('ado_type_map')) },
+      github: { type_labels: parseTypeMap(opt('type_labels')) },
+    },
+    'plugin options',
+    warnings
+  );
+}
+
+const fallbackLayer = () => ({
+  tracker: 'github',
+  ado: { type_map: parseTypeMap(c.DEFAULTS.ado_type_map) },
+  github: { default_labels: [], type_labels: parseTypeMap(c.DEFAULTS.type_labels) },
+  workflow_defaults: { ...WORKFLOW_DEFAULTS },
+});
+
+// a list field holds a plain value or a list of them; anything else is dropped by asList and must be reported
+const badList = (v) => !(Array.isArray(v) ? v : [v]).every((s) => ['string', 'number', 'boolean'].includes(typeof s));
 
 // Keep only valid fields of one profile source; everything dropped is reported in warnings (`dw-state.js repos|profile`).
-function cleanProfile(o, src, warnings) {
+function cleanProfile(raw, src, warnings) {
   const out = {};
   const bad = (k, why) => warnings.push(`${src}: ignored ${k} (${why})`);
-  if (!o || typeof o !== 'object' || Array.isArray(o)) return out;
-  if (o.base_branch !== undefined) SAFE_BRANCH.test(String(o.base_branch)) ? (out.base_branch = String(o.base_branch)) : bad('base_branch', 'not a plain branch name');
-  if (o.gh_repo !== undefined) SAFE_GH.test(String(o.gh_repo)) ? (out.gh_repo = String(o.gh_repo)) : bad('gh_repo', 'expected host/owner/repo');
+  if (!isMap(raw)) return out;
+  // an empty YAML value ("base_branch:") means unset
+  const o = Object.fromEntries(Object.entries(raw).filter(([, v]) => v !== null && v !== undefined));
+  if (o.base_branch !== undefined) SAFE_BRANCH.test(plain(o.base_branch)) ? (out.base_branch = plain(o.base_branch)) : bad('base_branch', 'not a plain branch name');
+  if (o.gh_repo !== undefined) SAFE_GH.test(plain(o.gh_repo)) ? (out.gh_repo = plain(o.gh_repo)) : bad('gh_repo', 'expected host/owner/repo');
   if (o.stacks !== undefined) {
     const all = asList(o.stacks);
-    out.stacks = all.filter((s) => SAFE_NAME.test(s));
-    if (out.stacks.length !== all.length) bad('stacks', 'names must be plain preset names');
+    const names = all.filter((s) => SAFE_NAME.test(s));
+    const invalid = names.length !== all.length || badList(o.stacks);
+    if (invalid) bad('stacks', 'names must be plain preset names');
+    // nothing usable left: unset, so a lower layer or preset detection still applies
+    if (names.length || !invalid) out.stacks = names;
   }
   if (o.test_globs !== undefined) {
     const all = asList(o.test_globs);
     out.test_globs = all.filter((g) => okText(g) && !g.startsWith('!'));
-    if (out.test_globs.length !== all.length || !all.length) bad('test_globs', 'empty, or negated entries are not allowed (tests can only be added)');
+    if (out.test_globs.length !== all.length || !all.length || badList(o.test_globs)) bad('test_globs', 'empty, or negated entries are not allowed (tests can only be added)');
   }
   if (o.test_command_pattern !== undefined) {
     validPattern(o.test_command_pattern) ? (out.test_command_pattern = o.test_command_pattern) : bad('test_command_pattern', 'invalid or unsafe regex');
@@ -97,9 +240,23 @@ function cleanProfile(o, src, warnings) {
     const all = asList(o.copy_untracked);
     // relative paths inside the checkout only: no absolute paths, no '..'
     out.copy_untracked = all.filter((f) => okText(f) && !path.isAbsolute(f) && !/^[a-zA-Z]:/.test(f) && !f.split(/[\\/]/).includes('..'));
-    if (out.copy_untracked.length !== all.length) bad('copy_untracked', 'only relative paths inside the checkout');
+    if (out.copy_untracked.length !== all.length || badList(o.copy_untracked)) bad('copy_untracked', 'only relative paths inside the checkout');
   }
-  if (o.single_command_shell !== undefined) out.single_command_shell = o.single_command_shell === true;
+  if (o.single_command_shell !== undefined) {
+    if (typeof o.single_command_shell === 'boolean') out.single_command_shell = o.single_command_shell;
+    else bad('single_command_shell', 'expected true or false');
+  }
+  if (o.tracker !== undefined && o.tracker !== '') {
+    const v = oneOf(['github', 'ado'])(o.tracker);
+    v === undefined ? bad('tracker', 'expected github or ado') : (out.tracker = v);
+  }
+  for (const [key, schema] of Object.entries(BLOCKS)) {
+    if (o[key] === undefined || o[key] === '') continue;
+    const v = cleanMap(o[key], schema, key, bad);
+    if (v) out[key] = v;
+  }
+  // github.repo is the nested spelling of gh_repo
+  if (!out.gh_repo && out.github && out.github.repo) out.gh_repo = out.github.repo;
   return out;
 }
 
@@ -190,14 +347,69 @@ function researchRoot(dir, override) {
   return main ? c.norm(path.join(path.dirname(main), path.basename(main).split('.')[0] + '-research')) : '';
 }
 
-function overrides(dir) {
-  const root = researchRoot(dir);
-  return (root && c.readJson(path.join(root, 'dw-repos.json'))) || {};
+// ---- config files ----
+// One config file as a mapping: undefined when missing or empty, null (plus a warning) when unusable. Never throws.
+function readConfig(file, src, warnings) {
+  let text;
+  try {
+    text = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
+  } catch (e) {
+    if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return undefined;
+    warnings.push(`${src}: ignored file (cannot read: ${e.code || 'error'})`);
+    return null;
+  }
+  if (!text.trim()) return undefined;
+  let value;
+  let error = null;
+  if (file.endsWith('.json')) {
+    try {
+      value = JSON.parse(text);
+    } catch (e) {
+      error = e;
+    }
+  } else ({ value, error } = parseYamlSafe(text));
+  if (error) {
+    warnings.push(`${src}: ignored file (invalid ${file.endsWith('.json') ? 'JSON' : 'YAML'}: ${String(error.message).split('\n')[0].slice(0, 160)})`);
+    return null;
+  }
+  if (value === null) return undefined; // comments only
+  if (!isMap(value)) {
+    warnings.push(`${src}: ignored file (expected a mapping)`);
+    return null;
+  }
+  return value;
 }
 
-function repoFile(dir) {
+// readable <dir>/<base>.{yaml,yml,json}, highest priority first
+function configFiles(dir, base, prefix, warnings, exts = CONFIG_EXTS) {
+  const out = [];
+  for (const ext of exts) {
+    const src = `${prefix}${base}.${ext}`;
+    const data = readConfig(path.join(dir, `${base}.${ext}`), src, warnings);
+    if (data) out.push({ src, data });
+  }
+  return out;
+}
+
+function repoConfigs(dir, warnings = []) {
   const info = c.repoInfo(dir);
-  return info ? c.readJson(path.join(info.toplevel, '.claude', 'dw.json')) : null;
+  return info ? configFiles(path.join(info.toplevel, '.claude'), 'dw', '.claude/', warnings) : [];
+}
+
+// this repo's entries in <research_root>/dw-repos.*
+function overrideConfigs(dir, name, warnings = []) {
+  const root = researchRoot(dir);
+  if (!root) return [];
+  return configFiles(root, 'dw-repos', '', warnings)
+    .filter((f) => own(f.data, name))
+    .map((f) => ({ src: f.src, data: f.data[name] }));
+}
+
+const userConfigs = (warnings) => configFiles(path.join(os.homedir(), '.claude'), 'dw', '~/.claude/', warnings, ['yaml', 'yml']);
+
+// true when the checkout has its own config file, valid or not
+function hasRepoProfile(toplevel) {
+  return CONFIG_EXTS.some((ext) => fs.existsSync(path.join(toplevel, '.claude', 'dw.' + ext)));
 }
 
 // Effective profile of the repo containing dir (any checkout or worktree of it). Memoised: a hook process is short-lived.
@@ -213,20 +425,21 @@ function buildProfile(dir) {
   const info = c.repoInfo(dir);
   const warnings = [];
   const source = [];
-  const fileRaw = repoFile(dir);
-  const file = fileRaw ? cleanProfile(fileRaw, '.claude/dw.json', warnings) : {};
-  if (fileRaw) source.push('.claude/dw.json');
-  const ovAll = overrides(dir);
-  const ov = own(ovAll, name) ? cleanProfile(ovAll[name], 'dw-repos.json', warnings) : {};
-  if (own(ovAll, name)) source.push('dw-repos.json');
+  const files = [...repoConfigs(dir, warnings), ...overrideConfigs(dir, name, warnings), ...userConfigs(warnings)];
+  const fileLayers = files.map((f) => {
+    source.push(f.src);
+    if (!isMap(f.data)) warnings.push(`${f.src}: ignored entry (expected a mapping)`);
+    return cleanProfile(f.data, f.src, warnings);
+  });
+  const options = optionLayer(warnings);
 
   const all = presets();
-  const forced = file.stacks || ov.stacks;
+  const forced = (fileLayers.find((l) => l.stacks) || {}).stacks;
   const stacks = forced ? forced.filter((s) => own(all, s)) : info ? detectPresets(info.toplevel) : [];
   if (forced) for (const s of forced) if (!own(all, s)) warnings.push(`stacks: no preset named '${s}'`);
   for (const s of stacks) source.push('preset:' + s);
   if (!source.length) source.push('fallback');
-  const layers = [file, ov, ...stacks.map((s) => all[s])]; // highest priority first
+  const layers = [...fileLayers, options, ...stacks.map((s) => all[s])]; // highest priority first
 
   const first = (k) => {
     for (const l of layers) if (l && l[k] !== undefined && l[k] !== '') return l[k];
@@ -241,6 +454,11 @@ function buildProfile(dir) {
     for (const f of l.copy_untracked || []) if (!copy.includes(f)) copy.push(f);
   }
 
+  const config = [fallbackLayer(), ...[...layers].reverse()].reduce(
+    (acc, l) => deepMerge(acc, { tracker: l.tracker, ado: l.ado, github: l.github, workflow_defaults: l.workflow_defaults }),
+    {}
+  );
+
   const out = {
     repo: name,
     stacks,
@@ -254,12 +472,16 @@ function buildProfile(dir) {
     warnings,
   };
   for (const k of TEXT_FIELDS) out[k] = first(k) || '';
+  out.tracker = config.tracker;
+  out.ado = config.ado;
+  out.github = out.gh_repo ? { ...config.github, repo: out.gh_repo } : config.github;
+  out.workflow_defaults = config.workflow_defaults;
   return out;
 }
 
-// true for a repo that has its own profile (.claude/dw.json or a dw-repos.json entry)
+// true for a repo that has its own profile (.claude/dw.{yaml,yml,json} or a dw-repos entry)
 function knownRepo(dir) {
-  return Boolean(repoFile(dir)) || own(overrides(dir), repoName(dir));
+  return repoConfigs(dir).length > 0 || overrideConfigs(dir, repoName(dir)).length > 0;
 }
 
 // bound_repos entries are objects {path, repo, branch}. One normaliser for every reader.
@@ -302,6 +524,7 @@ module.exports = {
   presets,
   detectPresets,
   knownRepo,
+  hasRepoProfile,
   repoName,
   ghRepoFromOrigin,
   defaultBranch,

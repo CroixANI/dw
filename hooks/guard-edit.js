@@ -38,11 +38,11 @@ if (agent === 'test-runner') {
   }
 }
 
-// 1b. Repo profiles (dw-repos.json, <repo>/.claude/dw.json) decide test files, test commands and base branches: the user approves each change.
-if (/(^|\/)dw-repos\.json$/i.test(abs) || /(^|\/)\.claude\/dw\.json$/i.test(abs)) {
+// 1b. Repo profiles (dw-repos.{json,yaml,yml}, <repo or home>/.claude/dw.{json,yaml,yml}) decide test files, test commands and base branches: the user approves each change.
+if (/(^|\/)dw-repos\.(json|ya?ml)$/i.test(abs) || /(^|\/)\.claude\/dw\.(json|ya?ml)$/i.test(abs)) {
   findings.push({
     decision: 'ask',
-    reason: '[dw guard] ' + path.basename(abs) + ' sets test files, test commands and base branches for the repo. Approve only if you intended that change.',
+    reason: '[dw guard] ' + path.basename(abs) + ' sets test files, test commands, base branches, tracker and workflow settings. Approve only if you intended that change.',
   });
   c.emit(findings);
 }
@@ -69,7 +69,7 @@ const ignoredInRepo = () => (fileRepo ? c.isIgnored(fileRepo.toplevel, abs) : fa
 if (fileRepo && c.branchProtected(fileRepo.branch) && !ignoredInRepo()) {
   deny(
     `${abs} is on protected branch '${fileRepo.branch}'. Code changes happen on a work-item branch (own worktree, or branch only). ` +
-      'Run /dw:start <issue | description> (or /dw:resume <id>); it asks which you want, then edit there. ' +
+      'Run /dw:start <issue | description> (or /dw:resume <id>); it sets up the worktree or branch (configured, or asks which), then edit there. ' +
       'Git-ignored files are not affected.'
   );
   c.emit(findings);
