@@ -1,7 +1,7 @@
 # Stacked PRs with `gh stack`
 
 Use when plan.md `## PR split` defines layers. One PR per bounded concern; never mix unrelated changes in a layer.
-`gh stack` is an optional `gh` extension: if `gh stack --help` fails, say so and offer plain stacked branches instead (each layer's PR based on the branch below, opened with `/dw:pr` steps 2–4 per layer).
+`gh stack` is an optional `gh` extension: if `gh stack --help` fails, say so and offer plain stacked branches instead (each layer's PR based on the branch below, opened with Draft body, Gate 3, and Record in `${CLAUDE_PLUGIN_ROOT}/steps/pr.md` per layer).
 
 ## Inspect first (before any stack mutation)
 1. `git rev-parse --show-toplevel` — must be this item's worktree (`dw-state.js status`).
@@ -16,7 +16,7 @@ Report: worktree vs expected, current branch, stack detected?, bottom/top branch
 - Add layer: `gh stack add <branch-name>` · navigate: `gh stack top|bottom|up|down` · rebase: `gh stack rebase`
 - Push branches: `gh stack push` (prefer over raw `git push`) — **gate 3**
 - Create/update PRs: `gh stack submit` — **gate 3**
-- Each layer's body: the normal PR template (`/dw:pr` step 2) with a Why/What scoped to that layer and a diagram of only that layer's slice, plus `Depends on: #<n>` of the layer below. Layer 1 carries the feature-level Why; later layers link back to it. GitHub items: only the top layer says `Closes #<issue>`; lower layers say `Refs #<issue>`. ADO items: every layer uses `[AB#<id>](<url>)` (never bare `#<id>`, and `Fixes AB#<id>` only on the top layer if the user asked). Local items: no tracker ref. Title `<Area>: <layer summary>`.
+- Each layer's body: the normal PR template (`${CLAUDE_PLUGIN_ROOT}/templates/git/pr-body.md` and Draft body in `${CLAUDE_PLUGIN_ROOT}/steps/pr.md`) with a Why/What scoped to that layer and a diagram of only that layer's slice, plus `Depends on: #<n>` of the layer below. Layer 1 carries the feature-level Why; later layers link back to it. GitHub items: only the top layer says `Closes #<issue>`; lower layers say `Refs #<issue>`. ADO items: every layer uses `[AB#<id>](<url>)` (never bare `#<id>`, and `Fixes AB#<id>` only on the top layer if the user asked). Local items: no tracker ref. Title `<Area>: <layer summary>`.
 - Never force-push manually unless the user asks explicitly.
 
 ## URL rules (anti-hallucination)

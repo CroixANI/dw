@@ -497,3 +497,37 @@ test('steps: discovery, design and split atomic steps exist with expected phases
   assert.match(fs.readFileSync(path.join(ROOT, 'skills', 'ado-conventions', 'SKILL.md'), 'utf8'), /^## Wiki/m);
   assert.ok(fs.readFileSync(path.join(ROOT, 'templates', 'item', 'spec.md'), 'utf8').includes('Parent decisions'));
 });
+
+test('steps: deliver build/review/ship atomic steps exist with expected phases, agents, thin wrappers, and no legacy references', () => {
+  const steps = wf.loadSteps(ROOT);
+  const expected = {
+    'workspace-init': [null, []],
+    plan: ['plan', ['researcher']],
+    'bind-repos': [null, []],
+    estimate: [null, ['complexity-estimator']],
+    'red-tests': ['tests', ['test-author']],
+    implement: ['implement', ['implementer']],
+    simplify: ['simplify', ['simplifier']],
+    'code-first-tests': ['tests', ['test-author']],
+    verify: ['verify', ['test-runner']],
+    'code-review': ['review', ['code-reviewer', 'researcher']],
+    commit: ['commit', []],
+    pr: ['pr', ['researcher']],
+    'pr-sweep': ['sweep', ['test-author', 'implementer', 'test-runner', 'researcher']],
+    close: ['done', []],
+  };
+  for (const [name, [phase, agents]] of Object.entries(expected)) {
+    assert.ok(steps[name], `missing steps/${name}.md`);
+    assert.strictEqual(steps[name].frontmatter.phase, phase, `${name} phase`);
+    assert.deepStrictEqual(steps[name].frontmatter.agents, agents, `${name} agents`);
+  }
+  assert.strictEqual(Object.keys(steps).length, 23, 'expected all 23 atomic steps in steps/');
+
+  for (const name of ['commit', 'pr', 'pr-sweep']) {
+    const skill = fs.readFileSync(path.join(ROOT, 'skills', name, 'SKILL.md'), 'utf8');
+    assert.ok(skill.includes(`steps/${name}.md`), `skills/${name}/SKILL.md must point to steps/${name}.md`);
+    assert.ok(skill.split('\n').length <= 20, `skills/${name}/SKILL.md must stay a thin wrapper`);
+  }
+
+  assert.ok(!fs.existsSync(path.join(ROOT, 'skills', 'deliver', 'references')), 'skills/deliver/references/ must be removed');
+});

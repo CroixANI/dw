@@ -1418,8 +1418,8 @@ test('multi-repo docs: agents, pipeline and pr skill know about several repos; e
   assert.match(rd('agents', 'test-runner.md'), /^repos:$/m);
   assert.match(rd('agents', 'test-runner.md'), /test_cmd/);
   assert.match(rd('agents', 'test-author.md'), /test_filter_hint/);
-  assert.match(rd('skills', 'deliver', 'references', 'step-3a-multi-repo.md'), /## 3a\. Bind the other repos/);
-  assert.match(rd('skills', 'pr', 'SKILL.md'), /dw-state\.js" repos/);
+  assert.match(rd('steps', 'bind-repos.md'), /### Bind the other repos/);
+  assert.match(rd('steps', 'pr.md'), /dw-state\.js" repos/);
   assert.match(rd('templates', 'item', 'plan.md'), /^repos: /m);
   const ex = JSON.parse(rd('templates', 'repo', 'dw-repos.example.json'));
   assert.ok(Object.keys(ex).some((k) => !k.startsWith('_')));
@@ -1535,11 +1535,11 @@ test('hardening: init validates ids and item folder; bind-repo limits; override 
 test('docs: bound-repo shell rule has one home and the skills point to it; pipeline uses path, not worktree, for S repos', () => {
   const rd = (...p) => fs.readFileSync(path.join(ROOT, ...p), 'utf8');
   assert.match(rd('skills', 'worktree', 'SKILL.md'), /## Running commands in a bound repo/);
-  for (const f of [['skills', 'commit', 'SKILL.md'], ['skills', 'pr', 'SKILL.md'], ['skills', 'pr-sweep', 'SKILL.md'], ['skills', 'resume', 'SKILL.md']]) {
+  for (const f of [['steps', 'commit.md'], ['steps', 'pr.md'], ['steps', 'pr-sweep.md'], ['skills', 'resume', 'SKILL.md']]) {
     assert.match(rd(...f), /Running commands in a bound repo/, f.join('/'));
   }
-  assert.match(rd('skills', 'deliver', 'references', 'step-3a-multi-repo.md'), /that repo's `path`, `base`/);
-  assert.match(rd('skills', 'deliver', 'references', 'step-1-3-design-plan.md'), /not in `repos:` needs a plan\.md edit and a new gate-1 approval/);
+  assert.match(rd('steps', 'bind-repos.md'), /that repo's `path`, `base`/);
+  assert.match(rd('steps', 'plan.md'), /not in `repos:` needs a plan\.md edit and a new gate-1 approval/);
 });
 
 // ---------- real paths: a short 8.3 name, junction or symlink must not change a decision ----------
@@ -1947,20 +1947,20 @@ test('0.2.0+: short descriptions, review budget, PR Proof/secrets check, and rel
     assert.ok(allDescs.includes(trigger), `missing routing trigger: ${trigger}`);
   }
 
-  const step8 = fs.readFileSync(path.join(ROOT, 'skills', 'deliver', 'references', 'step-8-review.md'), 'utf8');
+  const codeReviewStep = fs.readFileSync(path.join(ROOT, 'steps', 'code-review.md'), 'utf8');
   const reviewer = fs.readFileSync(path.join(ROOT, 'agents', 'code-reviewer.md'), 'utf8');
-  for (const [name, text] of [['step-8-review.md', step8], ['code-reviewer.md', reviewer]]) {
+  for (const [name, text] of [['code-review.md', codeReviewStep], ['code-reviewer.md', reviewer]]) {
     for (const token of ['verdict:', 'base_sha', 'fix_files', 'runs/review-ledger.md']) {
       assert.ok(text.includes(token), `${name} missing ${token}`);
     }
   }
 
-  const prSkill = fs.readFileSync(path.join(ROOT, 'skills', 'pr', 'SKILL.md'), 'utf8');
+  const prStep = fs.readFileSync(path.join(ROOT, 'steps', 'pr.md'), 'utf8');
   const prBody = fs.readFileSync(path.join(ROOT, 'templates', 'git', 'pr-body.md'), 'utf8');
   const planTmpl = fs.readFileSync(path.join(ROOT, 'templates', 'item', 'plan.md'), 'utf8');
-  assert.ok(prSkill.includes('Proof:'));
-  assert.ok(!prSkill.includes('`Tests:`'));
-  assert.match(prSkill, /Gate 3\..*secrets/i);
+  assert.ok(prStep.includes('Proof:'));
+  assert.ok(!prStep.includes('`Tests:`'));
+  assert.match(prStep, /Gate 3\..*secrets/i);
   assert.ok(prBody.includes('**Proof:**'));
   assert.ok(!prBody.includes('**Tests:**'));
   assert.ok(planTmpl.includes('Manual check'));
