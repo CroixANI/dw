@@ -13,7 +13,7 @@ One artifact per stage, all lowercase file names, following the AI-Native SDLC c
 | `outcomes.md` | investigate / scope / split | investigate, scope, split | user, grill, deliver |
 | `split-draft.md` | split | split | user approval |
 | `plan.md` | plan → done | deliver (frontmatter = run state) | every subagent, `/dw:resume`, hooks (phase) |
-| `history.md` | every iteration | deliver / pr (append-only; one section per iteration) | deliver step 0, `/dw:resume`, `/dw:status` |
+| `history.md` | every iteration | deliver / pr (append-only; one section per iteration) | `iteration-init` (`steps/iteration-init.md`), `/dw:resume`, `/dw:status` |
 | `plan-iter<N>.md` | iteration N closed | deliver (copy of the old plan when iteration N+1 starts) | humans, researcher |
 | `estimate.json` | after plan approval | deliver (complexity-estimator) | `/dw:usage` |
 | `runs/verify-<n>.md` | verify | test-runner | implementer, user |
