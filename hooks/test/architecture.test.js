@@ -531,3 +531,64 @@ test('steps: deliver build/review/ship atomic steps exist with expected phases, 
 
   assert.ok(!fs.existsSync(path.join(ROOT, 'skills', 'deliver', 'references')), 'skills/deliver/references/ must be removed');
 });
+
+test('workflows: all 6 canonical ADO/GitHub workflows exist with valid routing, invariants, and thin skill runners', () => {
+  const workflows = wf.loadWorkflows(ROOT);
+  const expectedNames = ['bug-fix', 'bug-investigate', 'deliver', 'feature-plan', 'pbi-refine', 'task-implement'];
+  assert.deepStrictEqual(Object.keys(workflows).sort(), expectedNames, 'expected exactly the 6 canonical workflows');
+
+  const steps = wf.loadSteps(ROOT);
+  for (const name of expectedNames) {
+    const errors = wf.validateWorkflow(workflows[name], { steps });
+    assert.deepStrictEqual(errors, [], `${name}: ${errors.join('; ')}`);
+    assert.ok(Array.isArray(workflows[name].frontmatter.ado_types), `${name} must declare ado_types`);
+    assert.ok(Array.isArray(workflows[name].frontmatter.github_labels), `${name} must declare github_labels`);
+  }
+
+  // Routing metadata checks
+  assert.ok(workflows['feature-plan'].frontmatter.ado_types.includes('Feature'));
+  assert.ok(workflows['feature-plan'].frontmatter.github_labels.includes('epic'));
+  assert.ok(workflows['pbi-refine'].frontmatter.ado_types.includes('Product Backlog Item'));
+  assert.ok(workflows['pbi-refine'].frontmatter.github_labels.includes('feature'));
+  assert.ok(workflows['task-implement'].frontmatter.ado_types.includes('Task'));
+  assert.ok(workflows['task-implement'].frontmatter.github_labels.includes('task'));
+  assert.ok(workflows['bug-investigate'].frontmatter.ado_types.includes('Bug'));
+  assert.ok(workflows['bug-investigate'].frontmatter.github_labels.includes('bug'));
+
+  // Non-code-editing workflows must never contain code-editing steps
+  for (const ro of ['feature-plan', 'pbi-refine', 'bug-investigate']) {
+    const stepNames = workflows[ro].frontmatter.steps.map((s) => s.step);
+    for (const ce of wf.CODE_EDITING_STEPS) {
+      assert.ok(!stepNames.includes(ce), `${ro} must not include code-editing step '${ce}'`);
+    }
+  }
+
+  // bug-fix forces mandatory red-tests and omits code-first-tests
+  const bugFixSteps = workflows['bug-fix'].frontmatter.steps;
+  const bugFixRed = bugFixSteps.find((s) => s.step === 'red-tests');
+  assert.ok(bugFixRed, 'bug-fix must include red-tests');
+  assert.strictEqual(bugFixRed.when, undefined, 'bug-fix red-tests must be unconditional (mandatory)');
+  assert.ok(!bugFixSteps.some((s) => s.step === 'code-first-tests'), 'bug-fix must not include code-first-tests');
+
+  // task-implement skips grill when parent decisions are settled
+  const taskGrill = workflows['task-implement'].frontmatter.steps.find((s) => s.step === 'grill');
+  assert.strictEqual(taskGrill && taskGrill.skip_when, 'parent_decisions_settled_and_criteria_clear');
+
+  // Thin workflow-runner skills <= 25 lines and referencing workflows/*.md
+  const skillToWorkflow = {
+    deliver: 'workflows/deliver.md',
+    investigate: 'workflows/bug-investigate.md',
+    scope: 'workflows/pbi-refine.md',
+    split: 'workflows/feature-plan.md',
+  };
+  for (const [skillName, wfRef] of Object.entries(skillToWorkflow)) {
+    const raw = fs.readFileSync(path.join(ROOT, 'skills', skillName, 'SKILL.md'), 'utf8');
+    const lines = raw.trimEnd().split('\n').length;
+    assert.ok(lines <= 25, `skills/${skillName}/SKILL.md must be <= 25 lines (got ${lines})`);
+    assert.ok(raw.includes(wfRef), `skills/${skillName}/SKILL.md must reference ${wfRef}`);
+  }
+
+  // plan.md template includes workflow:
+  const planTmpl = fs.readFileSync(path.join(ROOT, 'templates', 'item', 'plan.md'), 'utf8');
+  assert.match(planTmpl, /^workflow:/m, 'templates/item/plan.md must declare workflow: in frontmatter');
+});

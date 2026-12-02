@@ -26,7 +26,7 @@ Follow the `worktree` skill conventions for naming, isolation prompts, `copy_unt
    - **Worktree + branch:** `git fetch origin <base>`; reuse an existing worktree for `<branch>` (reporting dirty/unpushed state) or `git worktree add "<path>" <branch>` (if branch exists) or `git worktree add -b <branch> "<path>" origin/<base>`. Copy each existing `copy_untracked` file from the main checkout into `<path>` (never commit them). Call `EnterWorktree` with `path: <path>`. Print without blocking: ``Rename this session for /resume: `/rename <branch>` ``. If `git worktree add` fails, stop and show the error — never silently fall back to the main checkout.
    - **Branch only:** verify `git status --short` is clean (never stash or discard for the user), `git fetch origin <base>`, `git switch -c <branch> origin/<base>` (or `git switch <branch>` if it already exists, reporting its state). Skip `EnterWorktree` and the `/rename` hint.
 4. **Bind run state** inside the checkout:
-   `S init --id <id> --type <type> --tracker <github|ado|local> [--source-url <url>] --item-dir "<item>"`
+   `S init --id <id> --type <type> --tracker <github|ado|local> [--workflow <workflow>] [--source-url <url>] --item-dir "<item>"`
    (tracker and source URL from `spec.md`; `<item>` stays in the research root and is accessed by absolute path).
 5. The checkout is bound before planning so plan mode can run in it and approval can be recorded against the item. Until `phase: approved`, the edit guard blocks code edits there (no `plan.md` = not approved).
 

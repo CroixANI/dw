@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 // dw run-state helper. State lives in <git-dir>/dw/ of the item's worktree (per worktree, never committed):
-//   item.json          {item_id, tracker, source_url?, type, item_dir, worktree, branch, repo, created,
+//   item.json          {item_id, tracker, source_url?, type, workflow?, item_dir, worktree, branch, repo, created,
 //                       bound_repos?: [{path, repo, branch}], primary?: <path>}   (bound_repos on the primary checkout; primary on a bound one)
 //   tests-locked.json  {files: [repo-relative paths], hashes: {path: sha256}, locked_at}
 //   plan-approval.json {at, plan_sha256}  written by hooks/plan-approved.js when the user approves ExitPlanMode
@@ -12,13 +12,15 @@
 // gate-bash.js asks the user for: set-phase approved (unless plan-approval.json exists), any jump from a
 // pre-approval phase, unlock-tests and clear.
 //
-// Usage. Where to run: item-path, next-local-id, profile and archive anywhere in the repo (archive not from inside the item folder or a removed worktree); init and bind-repo in the item's checkout;
-// find in any checkout of the repo; status, repos, verify-locks, release-locks from any checkout bound to the item;
+// Usage. Where to run: item-path, next-local-id, profile, workflows and archive anywhere in the repo (archive not from inside the item folder or a removed worktree); init and bind-repo in the item's checkout;
+// find in any checkout of the repo; status, next-step, repos, verify-locks, release-locks from any checkout bound to the item;
 // lock-tests in the checkout whose tests are locked (or --repo).
-//   node dw-state.js init --id 42 --type bug --item-dir "<research_root>/42-slug" [--tracker github|ado|local] [--source-url <url>]
+//   node dw-state.js init --id 42 --type bug --item-dir "<research_root>/42-slug" [--tracker github|ado|local] [--source-url <url>] [--workflow <name>]
 //   node dw-state.js item-path --id 42 --title "<title>" [--slug "<short description>"] [--root <dir>]
 //   node dw-state.js next-local-id [--root <dir>]   (next free local-<n> in the research root)
 //   node dw-state.js profile [--repo <checkout>]     (effective repo profile: stacks, test rules, commands; no item needed)
+//   node dw-state.js workflows                       (JSON map of registered workflows + ADO/GitHub routing metadata)
+//   node dw-state.js next-step                       (current/next step from active plan.md workflow, phase, test_mode, repos)
 //   node dw-state.js status
 //   node dw-state.js lock-tests [--repo <checkout>] <file> [<file> ...]   (--repo: lock in a bound repo; paths relative to it)
 //   node dw-state.js unlock-tests --reason "<why the test is wrong>"
@@ -35,6 +37,7 @@ const fs = require('fs');
 const path = require('path');
 const c = require('../hooks/lib/common');
 const profiles = require('../hooks/lib/profiles');
+const wf = require('../hooks/lib/workflows');
 
 const ARCHIVE = 'archive'; // <research root>/archive/<id>-<slug>: closed items; move a folder back to the root to resume it
 
@@ -168,6 +171,12 @@ switch (cmd) {
     if (!a['item-dir'] || a['item-dir'] === true) fail('init needs --item-dir');
     const type = String(a.type && a.type !== true ? a.type : 'task').toLowerCase();
     if (!TYPES.includes(type)) fail('--type must be one of: ' + TYPES.join(', '));
+    const registeredWorkflows = wf.loadWorkflows();
+    const workflowNames = Object.keys(registeredWorkflows);
+    const workflow = a.workflow && a.workflow !== true ? String(a.workflow).toLowerCase() : wf.DEFAULT_WORKFLOW;
+    if (workflowNames.length && !Object.prototype.hasOwnProperty.call(registeredWorkflows, workflow)) {
+      fail('--workflow must be one of: ' + workflowNames.join(', '));
+    }
     const tracker = a.tracker && a.tracker !== true ? String(a.tracker).toLowerCase() : id.startsWith('local-') ? 'local' : c.defaultTracker();
     if (!c.TRACKERS.includes(tracker)) fail('--tracker must be one of: ' + c.TRACKERS.join(', '));
     if (tracker === 'local' && !id.startsWith('local-')) fail('a local item needs a local-<n> id (see next-local-id)');
@@ -197,6 +206,7 @@ switch (cmd) {
       tracker,
       ...(urlArg ? { source_url: String(urlArg) } : {}),
       type,
+      workflow,
       item_dir: c.norm(path.resolve(String(a['item-dir']))),
       worktree: info.toplevel,
       branch: info.branch,
@@ -274,15 +284,44 @@ switch (cmd) {
     });
     break;
   }
+  case 'workflows': {
+    print(wf.workflowCatalog());
+    break;
+  }
+  case 'next-step': {
+    const active = c.activeItem(process.cwd());
+    if (!active) fail('no active dw item in this worktree');
+    const planMeta = wf.readPlanMeta(active.item.item_dir);
+    const workflowName = planMeta.workflow || active.item.workflow || wf.DEFAULT_WORKFLOW;
+    const workflows = wf.loadWorkflows();
+    const record = workflows[workflowName];
+    if (!record) {
+      fail(`unknown workflow '${workflowName}'; registered workflows: ${Object.keys(workflows).join(', ')}`);
+    }
+    const boundCount = Math.max(0, profiles.itemCheckouts(process.cwd()).length - 1);
+    const hasEstimate = Boolean(active.item.item_dir && fs.existsSync(path.join(active.item.item_dir, 'estimate.json')));
+    print(
+      wf.resolveNextStep(record, {
+        phase: planMeta.phase || c.planPhase(active.item.item_dir),
+        test_mode: planMeta.test_mode,
+        repos: planMeta.repos,
+        bound_count: boundCount,
+        has_estimate: hasEstimate,
+      })
+    );
+    break;
+  }
   case 'status': {
     const active = c.activeItem(process.cwd());
     if (!active) {
       print({ active: false });
       break;
     }
+    const planMeta = wf.readPlanMeta(active.item.item_dir);
     print({
       active: true,
       ...active.item,
+      workflow: planMeta.workflow || active.item.workflow || wf.DEFAULT_WORKFLOW,
       bound_repos: boundList(active.item),
       branch: active.info.branch,
       phase: c.planPhase(active.item.item_dir),
@@ -375,7 +414,14 @@ switch (cmd) {
     for (const t of c.worktrees(process.cwd())) {
       const item = c.itemAt(t);
       if (item && (!want || String(item.item_id) === want)) {
-        hits.push({ ...item, worktree: c.norm(t), phase: c.planPhase(item.item_dir), bound_repos: boundList(item) });
+        const planMeta = wf.readPlanMeta(item.item_dir);
+        hits.push({
+          ...item,
+          workflow: planMeta.workflow || item.workflow || wf.DEFAULT_WORKFLOW,
+          worktree: c.norm(t),
+          phase: c.planPhase(item.item_dir),
+          bound_repos: boundList(item),
+        });
       }
     }
     print(hits);
@@ -434,6 +480,7 @@ switch (cmd) {
       tracker: item.tracker,
       ...(item.source_url || item.issue_url ? { source_url: item.source_url || item.issue_url } : {}),
       type: item.type,
+      workflow: item.workflow || wf.DEFAULT_WORKFLOW,
       item_dir: item.item_dir,
       worktree: target.toplevel,
       branch: target.branch,
@@ -516,5 +563,5 @@ switch (cmd) {
     break;
   }
   default:
-    fail('unknown command. Use: item-path | next-local-id | profile | init | status | lock-tests | unlock-tests | verify-locks | release-locks | find | set-phase | bump-fix-cycles | bind-repo | repos | clear | archive');
+    fail('unknown command. Use: item-path | next-local-id | profile | workflows | next-step | init | status | lock-tests | unlock-tests | verify-locks | release-locks | find | set-phase | bump-fix-cycles | bind-repo | repos | clear | archive');
 }
