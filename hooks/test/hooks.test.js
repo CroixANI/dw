@@ -2079,7 +2079,12 @@ test('dw-usage adhoc: invalid input and sessions that count elsewhere fail witho
     [['--title', 'x', '--session', 's-free', '--type', 'chore'], /--type must be/],
     [['--title', 'x', '--session', 's-free', '--type'], /--type must be/],
     [['--title', 'x', '--session', 'missing'], /no transcript usage found/],
-    [['--title', 'x', '--session', 's-item'], /already counts for item 42/],
+    [['--title', 'x', '--session', 's-item'], /session s-item already counts for item 42/],
+    [['--title', 'x', '--session', 's-free,s-item'], /session s-item already counts for item 42/],
+    [['--title', 'x', '--session'], /--session needs/],
+    [['--title', 'x', '--session', ''], /--session needs/],
+    [['--title', 'x', '--session', 's-free', '--type', ''], /--type must be/],
+    [['--title', 'x', '--session', 's-free', '--size', ''], /--size must be/],
     [['--title', 'x', '--session', 's-claimed'], /already claimed by 7/],
   ];
   for (const [args, message] of bad) {
@@ -2091,6 +2096,26 @@ test('dw-usage adhoc: invalid input and sessions that count elsewhere fail witho
   const noRoot = f.cli(['adhoc', '--title', 'x', '--session', 's-free', '--root', '']);
   assert.notStrictEqual(noRoot.status, 0);
   assert.match(noRoot.stderr, /no --root given/);
+});
+
+test('dw-usage adhoc: a session with calls both in the main checkout and in an item worktree stays with the item', () => {
+  const f = adhocFixture([]);
+  const call = (n, cwd) =>
+    JSON.stringify({ type: 'assistant', timestamp: `2026-11-04T10:0${n}:00Z`, cwd, gitBranch: 'main', requestId: 'r' + n, message: { id: 'm' + n, model: 'claude-sonnet-5-5', usage: { input_tokens: 100, output_tokens: 1000 } } });
+  const wt = '/repos/app-worktrees/42-login';
+  const dir = path.join(f.projects, 'app');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'mixed.jsonl'), [call(1, f.cwd), call(2, f.cwd), call(3, wt), call(4, wt), call(5, wt)].join('\n') + '\n');
+  const item = path.join(f.root, '42-login');
+  fs.mkdirSync(item, { recursive: true });
+  const collectItem = () => assert.strictEqual(f.cli(['item', '--id', '42', '--root', f.root]).status, 0);
+  collectItem();
+  const r = f.cli(['adhoc', '--root', f.root, '--title', 'After the item', '--session', 'mixed']);
+  assert.notStrictEqual(r.status, 0);
+  assert.match(r.stderr, /session mixed already counts for item 42/);
+  assert.deepStrictEqual(f.folders(), []);
+  collectItem();
+  assert.strictEqual(readUsage(item).total.calls, 5);
 });
 
 test('dw-usage: usage-config.yaml and usage-config.local.yaml layer over the JSON settings; a broken file is ignored', () => {
@@ -2109,6 +2134,8 @@ test('dw-usage: usage-config.yaml and usage-config.local.yaml layer over the JSO
   const cfg = usage.loadConfig(root, plugin);
   assert.deepStrictEqual([cfg.active_gap_min, cfg.context_heavy_tokens], [30, 1000]);
   assert.deepStrictEqual(cfg.thresholds.user_prompts, { max: 40, label: 'Prompts' });
+  fs.writeFileSync(path.join(root, 'usage-config.local.yaml'), 'thresholds:\n  user_prompts: bad\n');
+  assert.deepStrictEqual(usage.loadConfig(root, plugin).thresholds.user_prompts, { max: 15, label: 'Prompts' }, 'a rule that is not a mapping is ignored');
   fs.writeFileSync(path.join(root, 'usage-config.local.yaml'), 'a: "unterminated\n');
   const r = spawnSync('node', ['-e', `process.stdout.write(String(require(${JSON.stringify(USAGE_CLI)}).loadConfig(${JSON.stringify(root)}).active_gap_min))`], { encoding: 'utf8' });
   assert.strictEqual(r.stdout, '25');

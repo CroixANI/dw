@@ -77,7 +77,7 @@ function overlayConfig(cfg, over) {
   for (const [k, v] of Object.entries(over)) {
     if (k === 'thresholds' && isMap(v)) {
       cfg.thresholds = { ...(cfg.thresholds || {}) };
-      for (const [t, r] of Object.entries(v)) cfg.thresholds[t] = { ...(cfg.thresholds[t] || {}), ...r };
+      for (const [t, r] of Object.entries(v)) if (isMap(r)) cfg.thresholds[t] = { ...(cfg.thresholds[t] || {}), ...r };
     } else cfg[k] = v;
   }
 }
@@ -1160,20 +1160,24 @@ function recordAdhoc(a, projects) {
   const size = a.size === undefined ? null : String(a.size).toUpperCase();
   if (size && !SIZES.includes(size)) fail(`--size must be one of ${SIZES.join('|')}`);
   const root = path.resolve(researchRoot(a));
-  const requested = sessionList(argStr(a.session) || 'auto', projects);
+  const rawSession = a.session === undefined ? 'auto' : argStr(a.session);
+  const requested = rawSession ? sessionList(rawSession, projects) : [];
   if (!requested.length) fail('--session needs auto or <id[,id]>');
   const claims = readClaims(root);
   const dir = adhocDir(root, requested, title, claims);
   const key = path.basename(dir);
   const previous = readJson(path.join(dir, 'usage.json'));
   const sessions = [...new Set([...((previous && previous.scope && previous.scope.sessions) || []), ...requested])];
-  for (const s of sessions) claims[s] = key;
   const col = collect(projects);
-  // checked before anything is written: a failed run leaves no empty folder behind
-  if (!col.entries.some((e) => ownerOf(e, claims) === key)) {
-    const ids = [...new Set(col.entries.filter((e) => sessions.includes(e.session) && e.id).map((e) => e.id))];
-    fail(ids.length ? `all usage of session ${sessions.join(', ')} already counts for item ${ids.join(', ')} (worktree or branch); run: dw-usage.js refresh --id <id>` : `no transcript usage found for session ${sessions.join(', ')} under ${projects}`);
+  // Both checks run before anything is written. A session with any item id counts for that item, also its calls
+  // without an id of their own (guessed from the session): a claim would take them away and count them twice.
+  const ofItems = col.entries.filter((e) => sessions.includes(e.session) && e.id);
+  if (ofItems.length) {
+    const list = (k) => [...new Set(ofItems.map((e) => e[k]))].join(', ');
+    fail(`session ${list('session')} already counts for item ${list('id')} (worktree or branch); run: dw-usage.js refresh --id <id>`);
   }
+  for (const s of sessions) claims[s] = key;
+  if (!col.entries.some((e) => ownerOf(e, claims) === key)) fail(`no transcript usage found for session ${sessions.join(', ')} under ${projects}`);
   fs.mkdirSync(dir, { recursive: true });
   const estimate = path.join(dir, 'estimate.json');
   if (size && !fs.existsSync(estimate)) fs.writeFileSync(estimate, JSON.stringify({ size, size_source: 'user', estimated_at: new Date().toISOString() }, null, 2));

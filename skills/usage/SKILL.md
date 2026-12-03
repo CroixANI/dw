@@ -28,7 +28,7 @@ Pick the mode: with an argument, or when `node "${CLAUDE_PLUGIN_ROOT}/scripts/dw
    ```bash
    node "${CLAUDE_PLUGIN_ROOT}/scripts/dw-usage.js" adhoc --title '<title>' --type <type> [--size <size>] --session auto --root "${user_config.research_root}"
    ```
-   It stores `<research root>/archive/adhoc-<date>-<slug>/usage.json` + `usage.md` and rebuilds the dashboard; no separate `report` run. Running it again in the same session updates that folder (a size stored earlier is kept).
+   It stores `<research root>/archive/adhoc-<date>-<slug>/usage.json` + `usage.md` and rebuilds the dashboard; no separate `report` run. Running it again in the same session updates that folder (a size stored earlier is kept). A session in which any work ran in an item's worktree or branch counts for that item and is refused: suggest `/dw:usage <id>`.
 3. Reply in ≤ 6 lines: est. $, calls, signals that fired, folder, path to `usage-dashboard.html`. If the command fails, report its message.
 
 ## Both modes
