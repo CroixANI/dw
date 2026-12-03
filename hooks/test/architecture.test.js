@@ -468,6 +468,26 @@ test('invariants: description byte budget across skills/*/SKILL.md and agents/*.
   assert.ok(totalBytes < 6000, `description budget exceeded: ${totalBytes} >= 6000 bytes`);
 });
 
+test('invariants: every agent and user-invocable skill is mapped to a usage stage', () => {
+  const { loadConfig } = require('../../scripts/dw-usage');
+  const mapped = new Set(Object.values(loadConfig(null).stages || {}).flat());
+  const agents = fs
+    .readdirSync(path.join(ROOT, 'agents'))
+    .filter((f) => f.endsWith('.md'))
+    .map((f) => 'dw:' + f.slice(0, -3));
+  const skills = fs
+    .readdirSync(path.join(ROOT, 'skills'), { withFileTypes: true })
+    .filter((d) => d.isDirectory())
+    .filter((d) => {
+      const { frontmatter } = parseFrontmatter(fs.readFileSync(path.join(ROOT, 'skills', d.name, 'SKILL.md'), 'utf8'));
+      return !frontmatter || frontmatter['user-invocable'] !== false;
+    })
+    .map((d) => 'dw:' + d.name);
+  assert.ok(agents.length && skills.length);
+  const missing = [...agents, ...skills].filter((n) => !mapped.has(n));
+  assert.deepStrictEqual(missing, [], 'add these under "stages" in scripts/usage-config.{json,yaml}, or they count as "other"');
+});
+
 test('invariants: workflows.readValidPhases stays in sync with scripts/dw-state.js PHASES', () => {
   const phases = wf.readValidPhases(ROOT);
   assert.deepStrictEqual(phases, wf.DEFAULT_PHASES);

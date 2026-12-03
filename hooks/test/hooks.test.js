@@ -17,6 +17,9 @@ const fakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'dw-home-'));
 process.env.HOME = fakeHome;
 process.env.USERPROFILE = fakeHome;
 for (const k of Object.keys(process.env)) if (/^CLAUDE_PLUGIN_OPTION_/.test(k)) delete process.env[k];
+// Run from inside Claude Code, the session id of that run would win over --session auto detection under test.
+delete process.env.CLAUDE_SESSION_ID;
+delete process.env.CLAUDE_CODE_SESSION_ID;
 process.on('exit', () => fs.rmSync(fakeHome, { recursive: true, force: true }));
 
 const ROOT = path.resolve(__dirname, '..', '..');
@@ -1930,6 +1933,213 @@ test('dw-usage: archived items stay on the dashboard and refresh writes usage-da
   assert.ok(fs.existsSync(path.join(root, 'usage-dashboard.html')));
   assert.ok(!fs.existsSync(path.join(root, 'archive', 'usage-dashboard.html')));
   assert.match(fs.readFileSync(path.join(root, 'usage-dashboard.html'), 'utf8'), /#88/);
+});
+
+// ---------- dw-usage: standalone ad-hoc sessions ----------
+const USAGE_CLI = path.join(ROOT, 'scripts', 'dw-usage.js');
+
+// transcripts root with one main session per [session, cwd, project folder, age in seconds, extra entry fields]
+function adhocFixture(sessions) {
+  const u = fs.mkdtempSync(path.join(tmp, 'usage-adhoc-'));
+  const projects = path.join(u, 'projects');
+  const cwd = path.join(u, 'my.app');
+  fs.mkdirSync(cwd, { recursive: true });
+  const encoded = cwd.replace(/[^a-zA-Z0-9]/g, '-');
+  const write = (session, at = cwd, project = encoded, age = 0, extra = {}, calls = 1) => {
+    const file = path.join(projects, project, session + '.jsonl');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const lines = [];
+    for (let n = 1; n <= calls; n++)
+      lines.push(
+        JSON.stringify({
+          type: 'assistant',
+          timestamp: `2026-11-04T10:0${n}:00Z`,
+          cwd: at,
+          gitBranch: 'main',
+          requestId: session + n,
+          message: { id: session + n, model: 'claude-sonnet-5-5', usage: { input_tokens: 100, output_tokens: 1000 } },
+          ...extra,
+        })
+      );
+    fs.writeFileSync(file, lines.join('\n') + '\n');
+    const when = new Date(Date.now() - age * 1000);
+    fs.utimesSync(file, when, when);
+  };
+  for (const s of sessions) write(...s);
+  const root = path.join(u, 'app-research');
+  const cli = (args, opts = {}) => spawnSync('node', [USAGE_CLI, ...args, '--projects-dir', projects], { cwd, encoding: 'utf8', ...opts });
+  const adhoc = (args, opts) => {
+    const r = cli(['adhoc', '--root', root, ...args], opts);
+    assert.strictEqual(r.status, 0, r.stderr);
+    return JSON.parse(r.stdout);
+  };
+  const folders = () => (fs.existsSync(path.join(root, 'archive')) ? fs.readdirSync(path.join(root, 'archive')) : []);
+  return { u, projects, cwd, root, write, cli, adhoc, folders };
+}
+const readUsage = (dir) => JSON.parse(fs.readFileSync(path.join(dir, 'usage.json'), 'utf8'));
+
+test('dw-usage adhoc: --session auto prefers the environment, else the newest main transcript of the current folder', () => {
+  const usage = require(USAGE_CLI);
+  const f = adhocFixture([]);
+  assert.strictEqual(usage.resolveCurrentSession(f.projects, f.cwd), null);
+  f.write('s-old', f.cwd, undefined, 300);
+  f.write('s-new', f.cwd, undefined, 200);
+  f.write('s-elsewhere', path.join(f.u, 'other'), 'other-project', 10);
+  assert.strictEqual(usage.resolveCurrentSession(f.projects, f.cwd), 's-new');
+  // matched by the last entry's cwd when the project folder name says nothing
+  f.write('s-by-cwd', f.cwd, 'unrelated-name', 100);
+  assert.strictEqual(usage.resolveCurrentSession(f.projects, f.cwd), 's-by-cwd');
+  // subagent transcripts are never picked
+  const sub = path.join(f.projects, 'unrelated-name', 's-by-cwd', 'subagents');
+  fs.mkdirSync(sub, { recursive: true });
+  fs.writeFileSync(path.join(sub, 'agent-1.jsonl'), JSON.stringify({ cwd: f.cwd }) + '\n');
+  assert.strictEqual(usage.resolveCurrentSession(f.projects, f.cwd), 's-by-cwd');
+
+  assert.strictEqual(readUsage(f.adhoc(['--title', 'Auto']).item_dir).scope.sessions.join(), 's-by-cwd');
+  const env = { ...process.env, CLAUDE_SESSION_ID: 's-old' };
+  assert.strictEqual(readUsage(f.adhoc(['--title', 'Env', '--session', 'auto'], { env }).item_dir).scope.sessions.join(), 's-old');
+  const code = { ...process.env, CLAUDE_CODE_SESSION_ID: 's-new' };
+  assert.strictEqual(readUsage(f.adhoc(['--title', 'Code env'], { env: code }).item_dir).scope.sessions.join(), 's-new');
+
+  const none = f.cli(['adhoc', '--root', f.root, '--title', 'Nowhere'], { cwd: f.u });
+  assert.notStrictEqual(none.status, 0);
+  assert.match(none.stderr, /cannot detect the current session/);
+});
+
+test('dw-usage adhoc: creates an archived folder outside git, re-runs update it, --size feeds estimate.json and the dashboard shows the badge', () => {
+  const f = adhocFixture([]);
+  f.write('s1');
+  const title = "Fix the flaky nightly export job and clean up it's logging";
+  const first = f.adhoc(['--title', title, '--type', 'Bug', '--size', 'm']);
+  assert.strictEqual(first.status, 'adhoc');
+  assert.strictEqual(first.calls, 1);
+  assert.strictEqual(first.dashboard.items, 1);
+  assert.strictEqual(first.dashboard.coverage, 1);
+  assert.match(first.item_dir, /\/app-research\/archive\/adhoc-\d{8}-fix-the-flaky-nightly-export-job-and$/);
+  const estimateFile = path.join(first.item_dir, 'estimate.json');
+  const estimate = JSON.parse(fs.readFileSync(estimateFile, 'utf8'));
+  assert.strictEqual(estimate.size, 'M');
+  assert.strictEqual(estimate.size_source, 'user');
+  assert.ok(!isNaN(Date.parse(estimate.estimated_at)));
+  const j = readUsage(first.item_dir);
+  assert.deepStrictEqual([j.item_id, j.title, j.type, j.status, j.final, j.estimate.size], [null, title, 'bug', 'adhoc', false, 'M']);
+  const md = fs.readFileSync(path.join(first.item_dir, 'usage.md'), 'utf8');
+  assert.match(md, /Size given by you: \*\*M\*\*/);
+  assert.doesNotMatch(md, /undefined/);
+
+  // same session again, with more work, another title and size: same folder, stored size and type kept
+  f.write('s1', undefined, undefined, 0, {}, 3);
+  const again = f.adhoc(['--title', 'Renamed', '--size', 'XL']);
+  assert.strictEqual(again.item_dir, first.item_dir);
+  assert.strictEqual(again.calls, 3);
+  assert.strictEqual(f.folders().length, 1);
+  assert.strictEqual(JSON.parse(fs.readFileSync(estimateFile, 'utf8')).size, 'M');
+  assert.deepStrictEqual([readUsage(first.item_dir).title, readUsage(first.item_dir).type], ['Renamed', 'bug']);
+
+  // refresh and report keep title, type and status
+  const refreshed = f.cli(['refresh', '--item-dir', first.item_dir]);
+  assert.strictEqual(refreshed.status, 0, refreshed.stderr);
+  assert.strictEqual(f.cli(['report', '--root', f.root]).status, 0);
+  assert.deepStrictEqual([readUsage(first.item_dir).title, readUsage(first.item_dir).type, readUsage(first.item_dir).status], ['Renamed', 'bug', 'adhoc']);
+
+  // another session with the same title gets its own folder; a non-Latin title keeps its letters
+  f.write('s2');
+  f.write('s3');
+  const second = f.adhoc(['--title', 'Renamed', '--session', 's2']);
+  const third = f.adhoc(['--title', 'Новый отчёт, Café!', '--session', 's3']);
+  assert.notStrictEqual(second.item_dir, first.item_dir);
+  assert.match(third.item_dir, /adhoc-\d{8}-новый-отчёт-cafe$/);
+  assert.ok(!fs.existsSync(path.join(second.item_dir, 'estimate.json')));
+  assert.strictEqual(readUsage(second.item_dir).type, 'adhoc');
+
+  // run the dashboard's client script against a minimal DOM: badge per type, estimate row, nothing counted as merged
+  const dash = fs.readFileSync(path.join(f.root, 'usage-dashboard.html'), 'utf8');
+  const els = {};
+  const el = (id) => (els[id] = els[id] || { value: '', innerHTML: '', textContent: id === 'data' ? dash.split('<script type="application/json" id="data">')[1].split('</script>')[0] : '', appendChild() {} });
+  require('vm').runInNewContext(dash.split('<script>').pop().split('</script>')[0], {
+    document: { getElementById: el, createElement: () => ({}), querySelectorAll: () => [] },
+  });
+  assert.match(els.items.innerHTML, /<span class="chip">bug<\/span>/);
+  assert.match(els.items.innerHTML, /<span class="chip">adhoc<\/span>/);
+  assert.match(els.cards.innerHTML, /3<\/b>items \(0 merged\)/);
+  assert.match(els.est.innerHTML, /Renamed<\/td><td>M<\/td>/);
+});
+
+test('dw-usage adhoc: invalid input and sessions that count elsewhere fail without writing anything', () => {
+  const f = adhocFixture([]);
+  f.write('s-free');
+  f.write('s-item', undefined, undefined, 0, { gitBranch: 'feature/42-login' });
+  f.write('s-claimed');
+  fs.mkdirSync(path.join(f.root, '7-thing'), { recursive: true });
+  fs.writeFileSync(path.join(f.root, '7-thing', 'usage.json'), JSON.stringify({ item_id: '7', scope: { sessions: ['s-claimed'] } }));
+  const bad = [
+    [['--session', 's-free'], /needs --title/],
+    [['--title', 'x', '--session', 's-free', '--size', 'XXL'], /--size must be/],
+    [['--title', 'x', '--session', 's-free', '--size'], /--size must be/],
+    [['--title', 'x', '--session', 's-free', '--type', 'chore'], /--type must be/],
+    [['--title', 'x', '--session', 's-free', '--type'], /--type must be/],
+    [['--title', 'x', '--session', 'missing'], /no transcript usage found/],
+    [['--title', 'x', '--session', 's-item'], /session s-item already counts for item 42/],
+    [['--title', 'x', '--session', 's-free,s-item'], /session s-item already counts for item 42/],
+    [['--title', 'x', '--session'], /--session needs/],
+    [['--title', 'x', '--session', ''], /--session needs/],
+    [['--title', 'x', '--session', 's-free', '--type', ''], /--type must be/],
+    [['--title', 'x', '--session', 's-free', '--size', ''], /--size must be/],
+    [['--title', 'x', '--session', 's-claimed'], /already claimed by 7/],
+  ];
+  for (const [args, message] of bad) {
+    const r = f.cli(['adhoc', '--root', f.root, ...args]);
+    assert.notStrictEqual(r.status, 0, args.join(' '));
+    assert.match(r.stderr, message);
+  }
+  assert.deepStrictEqual(f.folders(), []);
+  const noRoot = f.cli(['adhoc', '--title', 'x', '--session', 's-free', '--root', '']);
+  assert.notStrictEqual(noRoot.status, 0);
+  assert.match(noRoot.stderr, /no --root given/);
+});
+
+test('dw-usage adhoc: a session with calls both in the main checkout and in an item worktree stays with the item', () => {
+  const f = adhocFixture([]);
+  const call = (n, cwd) =>
+    JSON.stringify({ type: 'assistant', timestamp: `2026-11-04T10:0${n}:00Z`, cwd, gitBranch: 'main', requestId: 'r' + n, message: { id: 'm' + n, model: 'claude-sonnet-5-5', usage: { input_tokens: 100, output_tokens: 1000 } } });
+  const wt = '/repos/app-worktrees/42-login';
+  const dir = path.join(f.projects, 'app');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'mixed.jsonl'), [call(1, f.cwd), call(2, f.cwd), call(3, wt), call(4, wt), call(5, wt)].join('\n') + '\n');
+  const item = path.join(f.root, '42-login');
+  fs.mkdirSync(item, { recursive: true });
+  const collectItem = () => assert.strictEqual(f.cli(['item', '--id', '42', '--root', f.root]).status, 0);
+  collectItem();
+  const r = f.cli(['adhoc', '--root', f.root, '--title', 'After the item', '--session', 'mixed']);
+  assert.notStrictEqual(r.status, 0);
+  assert.match(r.stderr, /session mixed already counts for item 42/);
+  assert.deepStrictEqual(f.folders(), []);
+  collectItem();
+  assert.strictEqual(readUsage(item).total.calls, 5);
+});
+
+test('dw-usage: usage-config.yaml and usage-config.local.yaml layer over the JSON settings; a broken file is ignored', () => {
+  const usage = require(USAGE_CLI);
+  const dir = fs.mkdtempSync(path.join(tmp, 'usage-yaml-'));
+  const plugin = path.join(dir, 'plugin');
+  const root = path.join(dir, 'root');
+  fs.mkdirSync(plugin);
+  fs.mkdirSync(root);
+  fs.writeFileSync(path.join(plugin, 'usage-config.json'), JSON.stringify({ active_gap_min: 15, thresholds: { user_prompts: { max: 15, label: 'Prompts' } } }));
+  fs.writeFileSync(path.join(plugin, 'usage-config.yaml'), 'active_gap_min: 20\nstages:\n  ceremony: [dw:usage]\n');
+  assert.strictEqual(usage.loadConfig(null, plugin).active_gap_min, 20);
+  assert.strictEqual(usage.loadConfig(null, plugin)._stageOf('main:dw:usage'), 'ceremony');
+  fs.writeFileSync(path.join(root, 'usage-config.local.json'), JSON.stringify({ active_gap_min: 25, context_heavy_tokens: 1000 }));
+  fs.writeFileSync(path.join(root, 'usage-config.local.yaml'), '# mine\nactive_gap_min: 30\nthresholds:\n  user_prompts:\n    max: 40\n');
+  const cfg = usage.loadConfig(root, plugin);
+  assert.deepStrictEqual([cfg.active_gap_min, cfg.context_heavy_tokens], [30, 1000]);
+  assert.deepStrictEqual(cfg.thresholds.user_prompts, { max: 40, label: 'Prompts' });
+  fs.writeFileSync(path.join(root, 'usage-config.local.yaml'), 'thresholds:\n  user_prompts: bad\n');
+  assert.deepStrictEqual(usage.loadConfig(root, plugin).thresholds.user_prompts, { max: 15, label: 'Prompts' }, 'a rule that is not a mapping is ignored');
+  fs.writeFileSync(path.join(root, 'usage-config.local.yaml'), 'a: "unterminated\n');
+  const r = spawnSync('node', ['-e', `process.stdout.write(String(require(${JSON.stringify(USAGE_CLI)}).loadConfig(${JSON.stringify(root)}).active_gap_min))`], { encoding: 'utf8' });
+  assert.strictEqual(r.stdout, '25');
+  assert.match(r.stderr, /ignored .*usage-config\.local\.yaml/);
 });
 
 // ---------- short descriptions, review budget, PR Proof, and release manifests ----------
