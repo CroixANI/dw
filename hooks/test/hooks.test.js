@@ -2010,7 +2010,7 @@ test('dw-usage adhoc: creates an archived folder outside git, re-runs update it,
   const f = adhocFixture([]);
   f.write('s1');
   const title = "Fix the flaky nightly export job and clean up it's logging";
-  const first = f.adhoc(['--title', title, '--type', 'bug', '--size', 'm']);
+  const first = f.adhoc(['--title', title, '--type', 'Bug', '--size', 'm']);
   assert.strictEqual(first.status, 'adhoc');
   assert.strictEqual(first.calls, 1);
   assert.strictEqual(first.dashboard.items, 1);
@@ -2077,6 +2077,7 @@ test('dw-usage adhoc: invalid input and sessions that count elsewhere fail witho
     [['--title', 'x', '--session', 's-free', '--size', 'XXL'], /--size must be/],
     [['--title', 'x', '--session', 's-free', '--size'], /--size must be/],
     [['--title', 'x', '--session', 's-free', '--type', 'chore'], /--type must be/],
+    [['--title', 'x', '--session', 's-free', '--type'], /--type must be/],
     [['--title', 'x', '--session', 'missing'], /no transcript usage found/],
     [['--title', 'x', '--session', 's-item'], /already counts for item 42/],
     [['--title', 'x', '--session', 's-claimed'], /already claimed by 7/],

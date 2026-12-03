@@ -21,6 +21,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const cp = require('child_process');
+const common = require('../hooks/lib/common');
+const { parseYamlSafe } = require('../hooks/lib/yaml');
 
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 // user entries that are not something the user typed to Claude
@@ -193,8 +195,6 @@ function sessionList(raw, projectsDir) {
 // Item id of a transcript entry: the worktree folder (<...>worktrees/<id>-<slug>) or the branch's last segment
 // (default branch_template {prefix}/{id}-{slug}); ids are issue numbers or local-<n>.
 const ID_AT_START = /^(\d+|local-\d+)(?:[-_]|$)/i;
-const common = require('../hooks/lib/common');
-const { parseYamlSafe } = require('../hooks/lib/yaml');
 // "#42" (GitHub) or "AB#42" (ADO) for numeric ids; local-<n> as is. Item tracker wins over the global option.
 const ref = (id, tracker) => common.idRef(String(id || ''), tracker);
 
@@ -917,10 +917,10 @@ function helpPage(cfg) {
 <table><tr><th>Stage</th><th>Skills and agents</th></tr>${stages}<tr><td>conversation</td><td>main session after one of your prompts, until a skill starts</td></tr><tr><td>other</td><td>everything else (e.g. general-purpose)</td></tr></table>
 <p>What to look for: ceremony is pure overhead, so it should be small and stable. If understand is large, specs were unclear or the area is unfamiliar (see Areas). If test or pr feedback is large, check the plan quality and fix cycles.</p>
 <h2 id="areas">Areas</h2>
-<p>By default, the top-level folder is the area and the next folder is the module. They come from the files the item changed: edits in transcripts, plus the PR file list once merged. Default rules are in <code>scripts/usage-config.json</code>; customize them with regex rules in <code>usage-config.local.json</code> in the research root.</p>
+<p>By default, the top-level folder is the area and the next folder is the module. They come from the files the item changed: edits in transcripts, plus the PR file list once merged. Default rules are in <code>scripts/usage-config.json</code>; customize them with regex rules in <code>usage-config.local.json</code> or <code>.local.yaml</code> in the research root.</p>
 <p>An item that touches three areas counts <b>in full</b> under each one: cost can't be split fairly between areas. Trust a median only when the area has several items. An area that is consistently expensive or needs many fix cycles is a candidate for better docs (CLAUDE.md for that area), smaller files or better test helpers.</p>
 <h2 id="signals">Signals and thresholds</h2>
-<p>A signal fires when an item crosses a threshold. Defaults are in <code>scripts/usage-config.json</code>; override them in <code>usage-config.local.json</code> in the research root, e.g. <code>{"thresholds": {"ceremony_share": {"max": 0.25}}}</code>. One signal on one item means little; the same signal on many items is worth acting on.</p>
+<p>A signal fires when an item crosses a threshold. Defaults are in <code>scripts/usage-config.json</code>; override them in <code>usage-config.local.json</code> or <code>.local.yaml</code> in the research root, e.g. <code>{"thresholds": {"ceremony_share": {"max": 0.25}}}</code>. One signal on one item means little; the same signal on many items is worth acting on.</p>
 <table><tr><th>Signal</th><th class="n">Fires when</th><th>What to try</th></tr>${rows}</table>
 <h2 id="context">Context size</h2>
 <p>% of the context window per main-session call (200k, or 1M once a session went above 200k). A curve that only rises means one long session; drops are /clear, new sessions or compactions. <b>Heavy-context $</b> is the $ of calls above ${esc(fmt(cfg.context_heavy_tokens))} tokens.</p>
@@ -1155,7 +1155,7 @@ function adhocDir(root, sessions, title, claims) {
 function recordAdhoc(a, projects) {
   const title = (argStr(a.title) || '').replace(/\s+/g, ' ').trim();
   if (!title) fail('adhoc needs --title "<plain description>"');
-  const type = argStr(a.type);
+  const type = a.type === undefined ? null : String(a.type).toLowerCase();
   if (type && !ADHOC_TYPES.includes(type)) fail(`--type must be one of ${ADHOC_TYPES.join('|')}`);
   const size = a.size === undefined ? null : String(a.size).toUpperCase();
   if (size && !SIZES.includes(size)) fail(`--size must be one of ${SIZES.join('|')}`);
