@@ -5,12 +5,18 @@
 //   node dw-usage.js item   --item-dir <dir> --session <id[,id]>   (a folder without an item id: count these sessions;
 //                                                                    remembered in usage.json for later refreshes)
 //        -> <item folder>/usage.json + usage.md   (refresh = item + report)
+//   node dw-usage.js adhoc  --title "<plain description>" [--type adhoc|task|bug|feature] [--size XS|S|M|L|XL]
+//                           [--session auto|<id[,id]>] [--root <research root>] [--projects-dir <dir>]
+//        -> <research root>/archive/adhoc-<YYYYMMDD>-<slug>/usage.json + usage.md, then report (work without a dw item;
+//           a re-run for the same session updates the same folder)
+//   --session auto: $CLAUDE_SESSION_ID / $CLAUDE_CODE_SESSION_ID, else the newest transcript of the current folder
 //   node dw-usage.js report [--root <research root>] [--projects-dir <dir>]
 //        -> <research root>/usage-dashboard.html + usage-help.html from all <item folder>/usage.json
 // Sources: <projects-dir>/*/<session>.jsonl and <session>/subagents/agent-*.jsonl (+ .meta.json agentType).
 // Attribution per entry: cwd ...\worktrees\<id>-slug, else gitBranch .../<id>_slug; entries without an id (e.g. work done
 // in the main checkout before the worktree was entered) get the id that dominates their session.
-// Settings (areas, stages, thresholds): scripts/usage-config.json, overridden by <research root>/usage-config.local.json.
+// Settings (areas, stages, thresholds): scripts/usage-config.json (+ optional .yaml), overridden by
+// <research root>/usage-config.local.json and .local.yaml.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -53,16 +59,33 @@ function readText(f) {
 const argStr = (v) => (v && v !== true ? String(v) : null);
 
 // ---------- config ----------
-function loadConfig(root) {
-  const cfg = readJson(path.join(__dirname, 'usage-config.json')) || {};
-  const local = root ? readJson(path.join(root, 'usage-config.local.json')) : null;
-  if (local) {
-    for (const [k, v] of Object.entries(local)) {
-      if (k === 'thresholds' && v && typeof v === 'object') {
-        cfg.thresholds = { ...(cfg.thresholds || {}) };
-        for (const [t, r] of Object.entries(v)) cfg.thresholds[t] = { ...(cfg.thresholds[t] || {}), ...r };
-      } else cfg[k] = v;
-    }
+const isMap = (v) => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+// A YAML settings file as a mapping; null when missing, or (with a warning) when unusable.
+function readYaml(f) {
+  const text = readText(f).replace(/^\uFEFF/, '');
+  if (!text.trim()) return null;
+  const { value, error } = parseYamlSafe(text);
+  if (!error && (value === null || isMap(value))) return value;
+  process.stderr.write(`ignored ${f}: ${error ? String(error.message).split('\n')[0] : 'expected a mapping'}\n`);
+  return null;
+}
+// thresholds merge per rule, other top-level keys are replaced as a whole
+function overlayConfig(cfg, over) {
+  if (!isMap(over)) return;
+  for (const [k, v] of Object.entries(over)) {
+    if (k === 'thresholds' && isMap(v)) {
+      cfg.thresholds = { ...(cfg.thresholds || {}) };
+      for (const [t, r] of Object.entries(v)) cfg.thresholds[t] = { ...(cfg.thresholds[t] || {}), ...r };
+    } else cfg[k] = v;
+  }
+}
+// Layers, lowest first: usage-config.json, usage-config.yaml (plugin), then <root>/usage-config.local.json and .local.yaml
+function loadConfig(root, pluginDir = __dirname) {
+  const cfg = readJson(path.join(pluginDir, 'usage-config.json')) || {};
+  overlayConfig(cfg, readYaml(path.join(pluginDir, 'usage-config.yaml')));
+  if (root) {
+    overlayConfig(cfg, readJson(path.join(root, 'usage-config.local.json')));
+    overlayConfig(cfg, readYaml(path.join(root, 'usage-config.local.yaml')));
   }
   cfg.active_gap_min = cfg.active_gap_min || 15;
   cfg.context_heavy_tokens = cfg.context_heavy_tokens || 150000;
@@ -110,10 +133,68 @@ function walkJsonl(projectsDir) {
   return files;
 }
 
+// ---------- current session ----------
+// Claude Code names a project folder after the session's start directory, every non-alphanumeric character as '-'
+const projectDirName = (dir) => {
+  const n = String(dir).replace(/[^a-zA-Z0-9]/g, '-');
+  return process.platform === 'win32' ? n.toLowerCase() : n;
+};
+function lastCwd(file) {
+  const lines = readText(file).split('\n');
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (!lines[i].includes('"cwd"')) continue;
+    const o = readJsonText(lines[i]);
+    if (o && o.cwd) return String(o.cwd);
+  }
+  return null;
+}
+// The session this command runs in: the id from the environment, else the most recently written main transcript
+// that belongs to cwd (by project folder name or the cwd of its last entry). null when none matches.
+function resolveCurrentSession(projectsDir, cwd) {
+  for (const k of ['CLAUDE_SESSION_ID', 'CLAUDE_CODE_SESSION_ID']) {
+    const v = String(process.env[k] || '').trim();
+    if (v) return v;
+  }
+  const here = common.real(cwd);
+  const names = new Set([projectDirName(path.resolve(cwd)), projectDirName(here)]);
+  const newest = walkJsonl(projectsDir)
+    .filter((f) => !f.agent)
+    .map((f) => {
+      try {
+        return { ...f, mtime: fs.statSync(f.file).mtimeMs };
+      } catch (_) {
+        return null;
+      }
+    })
+    .filter(Boolean)
+    .sort((a, b) => b.mtime - a.mtime);
+  const hit = newest.find((f) => {
+    if (names.has(process.platform === 'win32' ? f.project.toLowerCase() : f.project)) return true;
+    const last = lastCwd(f.file);
+    return Boolean(last) && common.same(common.real(last), here);
+  });
+  return hit ? hit.session : null;
+}
+// "--session a,b" -> ['a','b']; the word auto stands for the current session
+function sessionList(raw, projectsDir) {
+  const ids = String(raw)
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((s) => {
+      if (s !== 'auto') return s;
+      const cur = resolveCurrentSession(projectsDir, process.cwd());
+      if (!cur) fail(`cannot detect the current session: no transcript for ${process.cwd()} under ${projectsDir}; pass --session <id>`);
+      return cur;
+    });
+  return [...new Set(ids)];
+}
+
 // Item id of a transcript entry: the worktree folder (<...>worktrees/<id>-<slug>) or the branch's last segment
 // (default branch_template {prefix}/{id}-{slug}); ids are issue numbers or local-<n>.
 const ID_AT_START = /^(\d+|local-\d+)(?:[-_]|$)/i;
 const common = require('../hooks/lib/common');
+const { parseYamlSafe } = require('../hooks/lib/yaml');
 // "#42" (GitHub) or "AB#42" (ADO) for numeric ids; local-<n> as is. Item tracker wins over the global option.
 const ref = (id, tracker) => common.idRef(String(id || ''), tracker);
 
@@ -532,6 +613,7 @@ function itemMd(i, cfg, prices) {
   const flags = flagsOf(m, cfg);
   const T = i.total.usd || 1;
   const L = [`# Usage ${labelOf(i)}`, ''];
+  if (i.status === 'adhoc') L.push(`Ad-hoc work (${i.type}): ${i.title}`, '');
   L.push(i.final ? `Status: **merged** ${i.merged_at} · cost up to merge ${usd(i.usd_to_merge)}, after merge ${usd(i.usd_after_merge)}` : i.item_id ? 'Status: **in progress** (no merged PR yet)' : `Scope: sessions ${(i.scope.sessions || []).join(', ')}`, '');
   L.push(`Estimated list-price cost (not a bill): **${usd(i.total.usd)}** · ${i.total.calls} API calls · ${i.first || '?'} → ${i.last || '?'}`, '');
   L.push(`Active time ${minutes(i.active_min)} · your prompts ${i.prompts} · sessions ${i.sessions} · subagent share ${pct(i.subagent_share)} · main model ${i.main.model || '-'} · plugin ${i.plugin_version || '-'}`);
@@ -574,7 +656,9 @@ function itemMd(i, cfg, prices) {
     const g = i.signals;
     L.push('', '## How it went', '', `Sessions ${g.sessions} · iterations ${g.iterations} · fix cycles ${g.fix_cycles} · superseded spec decisions ${g.superseded_decisions} · compactions ${g.compactions}`);
     const e = i.estimate;
-    L.push(e ? `Estimate at plan approval: size **${e.size}**, ${e.files_touched} files, ${e.projects_touched} projects, ambiguity: ${(e.ambiguity || []).join(', ') || 'none'} (confidence ${e.confidence})` : 'No complexity estimate recorded (estimate.json missing).');
+    if (!e) L.push('No complexity estimate recorded (estimate.json missing).');
+    else if (e.size_source === 'user') L.push(`Size given by you: **${e.size}**`);
+    else L.push(`Estimate at plan approval: size **${e.size}**, ${e.files_touched} files, ${e.projects_touched} projects, ambiguity: ${(e.ambiguity || []).join(', ') || 'none'} (confidence ${e.confidence})`);
   }
   if (i.unknown_models.length) L.push('', `Prices missing for: ${i.unknown_models.join(', ')} (default rate used; edit scripts/usage-prices.json).`);
   return L.join('\n') + '\n';
@@ -685,6 +769,7 @@ function dashboard(items, cfg, cov) {
         title: i.title || '',
         final: !!i.final,
         folder: !i.item_id,
+        type: i.type || null,
         usd: i.total.usd,
         to_merge: i.usd_to_merge,
         after_merge: i.usd_after_merge,
@@ -789,7 +874,7 @@ function render(){
  document.getElementById('areas').innerHTML=rows.length?ah+'</table><p class="mut">All items, not filtered. Areas come from files changed (edits in transcripts, plus PR files once merged).</p>':'<p class="mut">No area data yet (re-run /dw:usage on an item).</p>';
  var mx=Math.max.apply(null,S.map(function(i){return i.usd}).concat([1]));
  var it='<table><tr><th>Item</th><th>Status</th><th class="n">Est. $</th><th class="n">Active</th><th class="n">Prompts</th><th class="n">Ceremony</th><th class="n">Heavy ctx</th><th class="n">Peak ctx</th><th>Areas</th><th>Signals</th><th>Last</th></tr>';
- S.forEach(function(i){it+='<tr><td>'+esc(i.key)+'<div class="mut">'+esc(i.title)+'</div></td><td>'+(i.folder?'<span class="mut">folder</span>':i.final?'<span class="ok">merged</span>':'<span class="wip">in progress</span>')+'</td><td class="n" title="'+(i.final?'to merge '+usd(i.to_merge)+', after merge '+usd(i.after_merge):'')+'">'+usd(i.usd)+'<div class="bar" style="width:'+(i.usd/mx*100).toFixed(0)+'%"></div></td><td class="n">'+mins(i.active)+'</td><td class="n">'+(i.prompts==null?'-':i.prompts)+'</td><td class="n">'+val(i.m.ceremony_share,'pct')+'</td><td class="n">'+val(i.m.heavy_context_share,'pct')+'</td><td class="n">'+(i.peak==null?'-':i.peak+'%')+'</td><td>'+chips(i)+'</td><td>'+flags(i)+'</td><td>'+esc(i.last)+'</td></tr>'});
+ S.forEach(function(i){it+='<tr><td>'+esc(i.key)+'<div class="mut">'+esc(i.title)+'</div></td><td>'+(i.folder?'<span class="chip">'+esc(i.type||'folder')+'</span>':i.final?'<span class="ok">merged</span>':'<span class="wip">in progress</span>')+'</td><td class="n" title="'+(i.final?'to merge '+usd(i.to_merge)+', after merge '+usd(i.after_merge):'')+'">'+usd(i.usd)+'<div class="bar" style="width:'+(i.usd/mx*100).toFixed(0)+'%"></div></td><td class="n">'+mins(i.active)+'</td><td class="n">'+(i.prompts==null?'-':i.prompts)+'</td><td class="n">'+val(i.m.ceremony_share,'pct')+'</td><td class="n">'+val(i.m.heavy_context_share,'pct')+'</td><td class="n">'+(i.peak==null?'-':i.peak+'%')+'</td><td>'+chips(i)+'</td><td>'+flags(i)+'</td><td>'+esc(i.last)+'</td></tr>'});
  document.getElementById('items').innerHTML=it+'</table>';
  var E=S.filter(function(i){return i.est});
  document.getElementById('est').innerHTML=E.length?'<table><tr><th>Item</th><th>Size</th><th class="n">Expected</th><th class="n">Actual</th><th>Verdict</th><th class="n">Files est./actual</th><th>Why it may be expensive</th></tr>'+E.map(function(i){return '<tr><td>'+esc(i.key)+' '+esc(i.title)+'</td><td>'+esc(i.est.size)+'</td><td class="n">'+esc(i.est.range)+'</td><td class="n">'+usd(i.usd)+'</td><td>'+(i.est.verdict==='within'?'<span class="ok">within</span>':'<span class="bad">'+esc(i.est.verdict)+'</span>')+'</td><td class="n">'+(i.outcome?(i.est.files!=null?i.est.files:'-')+' / '+i.outcome.changed_files:'-')+'</td><td>'+(esc(i.est.hints)||'<span class="mut">-</span>')+'</td></tr>'}).join('')+'</table><p class="mut">* default range (size_usd in usage-prices.json); after 3 merged items of a size the range comes from your history (25th-75th percentile).</p>':'<p class="mut">No estimates in this selection.</p>';
@@ -828,7 +913,7 @@ function helpPage(cfg) {
 <h2 id="time">Time and prompts</h2>
 <p><b>Active time</b> adds up gaps of at most ${esc(cfg.active_gap_min)} minutes between API calls, so breaks don't count. Stage times overlap because subagents run in parallel. <b>Prompts</b> counts what you typed in the main session (slash commands included, tool approvals and notifications not): a rough measure of how often you had to step in.</p>
 <h2 id="stages">Stages</h2>
-<p>Each call is put into a stage by the skill or subagent it ran under. Claude Code tags only the first turns after a skill loads, so a main-session call without a tag keeps the last skill until your next own prompt. <b>conversation</b> is therefore the main session answering your prompts (discussion, side questions, research you asked for directly); <b>other</b> is any skill or agent not in the map. Edit the map in <code>usage-config.json</code>.</p>
+<p>Each call is put into a stage by the skill or subagent it ran under. Claude Code tags only the first turns after a skill loads, so a main-session call without a tag keeps the last skill until your next own prompt. <b>conversation</b> is therefore the main session answering your prompts (discussion, side questions, research you asked for directly); <b>other</b> is any skill or agent not in the map. Edit the map in <code>usage-config.json</code> (or <code>usage-config.local.yaml</code> in the research root).</p>
 <table><tr><th>Stage</th><th>Skills and agents</th></tr>${stages}<tr><td>conversation</td><td>main session after one of your prompts, until a skill starts</td></tr><tr><td>other</td><td>everything else (e.g. general-purpose)</td></tr></table>
 <p>What to look for: ceremony is pure overhead, so it should be small and stable. If understand is large, specs were unclear or the area is unfamiliar (see Areas). If test or pr feedback is large, check the plan quality and fix cycles.</p>
 <h2 id="areas">Areas</h2>
@@ -967,6 +1052,8 @@ function writeItem(scope, dir, col, cfg, claims) {
   const plugin = readJson(path.join(__dirname, '..', '.claude-plugin', 'plugin.json'));
   const name = path.basename(path.resolve(dir));
   const tracker = scope.id ? itemTracker(dir) : null;
+  // ad-hoc record: title and type come from the adhoc command and survive later refreshes
+  const adhoc = scope.id ? null : scope.adhoc || (previous && previous.status === 'adhoc' ? { title: previous.title, type: previous.type } : null);
   const out = {
     item_id: scope.id || null,
     ...(tracker ? { tracker } : {}),
@@ -976,6 +1063,7 @@ function writeItem(scope, dir, col, cfg, claims) {
     generated: new Date().toISOString(),
     plugin_version: plugin && plugin.version,
     ...st,
+    ...(adhoc ? { status: 'adhoc', title: adhoc.title, type: adhoc.type } : {}),
     ...itemSignals(dir, s),
     ...s,
     files: undefined,
@@ -1007,6 +1095,94 @@ function writeReport(root, col, cfg) {
   return { file: file.replace(/\\/g, '/'), items: items.length, coverage: cov && cov.total ? +(cov.tracked / cov.total).toFixed(2) : null };
 }
 
+// The one JSON line printed after collecting a folder
+function summaryLine(dir, r, cfg, dashboardInfo) {
+  return (
+    JSON.stringify({
+      item_dir: dir.replace(/\\/g, '/'),
+      usd: +r.total.usd.toFixed(2),
+      calls: r.total.calls,
+      sessions: r.sessions,
+      status: r.status,
+      signals: flagsOf(metricsOf(r, cfg, r.estimate ? expectedRange(r.estimate.size, [], loadPrices()) : null), cfg),
+      dashboard: dashboardInfo,
+    }) + '\n'
+  );
+}
+
+// ---------- ad-hoc work (no dw item) ----------
+const ADHOC_PREFIX = 'adhoc-';
+const ADHOC_TYPES = ['adhoc', 'task', 'bug', 'feature'];
+const SIZES = ['XS', 'S', 'M', 'L', 'XL'];
+const SLUG_MAX = 40;
+// kebab-case, whole words, at most SLUG_MAX characters; letters of any alphabet are kept, Latin accents dropped
+function slugOf(title) {
+  const words = String(title)
+    .normalize('NFKD')
+    .replace(/([a-z])\p{M}+/giu, '$1')
+    .normalize('NFC')
+    .toLowerCase()
+    .split(/[^\p{L}\p{M}\p{N}]+/u)
+    .filter(Boolean);
+  let slug = '';
+  for (const w of words) {
+    const next = slug ? slug + '-' + w : w;
+    if ([...next].length > SLUG_MAX) break;
+    slug = next;
+  }
+  return slug || [...(words[0] || 'session')].slice(0, SLUG_MAX).join('');
+}
+
+// The ad-hoc folder that already claims one of these sessions, else a new (not yet created) one under archive/.
+function adhocDir(root, sessions, title, claims) {
+  const dirs = itemDirs(root);
+  const owned = new Set();
+  for (const s of sessions) {
+    const owner = claims[s];
+    if (!owner) continue;
+    if (!owner.startsWith(ADHOC_PREFIX)) fail(`session ${s} is already claimed by ${owner}; refresh that item instead of recording it twice`);
+    owned.add(owner);
+  }
+  if (owned.size > 1) fail(`these sessions belong to different ad-hoc folders: ${[...owned].join(', ')}`);
+  if (owned.size) return dirs.find((d) => owned.has(d.name)).dir;
+  const base = ADHOC_PREFIX + new Date().toISOString().slice(0, 10).replace(/-/g, '') + '-' + slugOf(title);
+  const taken = new Set(dirs.map((d) => d.name.toLowerCase()));
+  let name = base;
+  for (let n = 2; taken.has(name.toLowerCase()); n++) name = base + '-' + n;
+  return path.join(root, ARCHIVE, name);
+}
+
+function recordAdhoc(a, projects) {
+  const title = (argStr(a.title) || '').replace(/\s+/g, ' ').trim();
+  if (!title) fail('adhoc needs --title "<plain description>"');
+  const type = argStr(a.type);
+  if (type && !ADHOC_TYPES.includes(type)) fail(`--type must be one of ${ADHOC_TYPES.join('|')}`);
+  const size = a.size === undefined ? null : String(a.size).toUpperCase();
+  if (size && !SIZES.includes(size)) fail(`--size must be one of ${SIZES.join('|')}`);
+  const root = path.resolve(researchRoot(a));
+  const requested = sessionList(argStr(a.session) || 'auto', projects);
+  if (!requested.length) fail('--session needs auto or <id[,id]>');
+  const claims = readClaims(root);
+  const dir = adhocDir(root, requested, title, claims);
+  const key = path.basename(dir);
+  const previous = readJson(path.join(dir, 'usage.json'));
+  const sessions = [...new Set([...((previous && previous.scope && previous.scope.sessions) || []), ...requested])];
+  for (const s of sessions) claims[s] = key;
+  const col = collect(projects);
+  // checked before anything is written: a failed run leaves no empty folder behind
+  if (!col.entries.some((e) => ownerOf(e, claims) === key)) {
+    const ids = [...new Set(col.entries.filter((e) => sessions.includes(e.session) && e.id).map((e) => e.id))];
+    fail(ids.length ? `all usage of session ${sessions.join(', ')} already counts for item ${ids.join(', ')} (worktree or branch); run: dw-usage.js refresh --id <id>` : `no transcript usage found for session ${sessions.join(', ')} under ${projects}`);
+  }
+  fs.mkdirSync(dir, { recursive: true });
+  const estimate = path.join(dir, 'estimate.json');
+  if (size && !fs.existsSync(estimate)) fs.writeFileSync(estimate, JSON.stringify({ size, size_source: 'user', estimated_at: new Date().toISOString() }, null, 2));
+  const cfg = loadConfig(root);
+  const adhoc = { title, type: type || (previous && previous.type) || 'adhoc' };
+  const r = writeItem({ id: null, key, sessions, adhoc }, dir, col, cfg, claims);
+  process.stdout.write(summaryLine(dir, r, cfg, writeReport(root, col, cfg)));
+}
+
 // ---------- main ----------
 if (require.main === module) {
   const a = parseArgs(process.argv.slice(2));
@@ -1023,7 +1199,7 @@ if (require.main === module) {
     const dir = rawDir ? path.resolve(rawDir) : null;
     if (!dir || !fs.existsSync(dir)) fail(id ? `no item folder for ${id}` : cmd + ' needs --id <issue number | AB#<n> | local-<n>> or --item-dir <dir>');
     const prev = readJson(path.join(dir, 'usage.json'));
-    const sessions = argStr(a.session) ? argStr(a.session).split(',').map((s) => s.trim()).filter(Boolean) : prev && prev.scope ? prev.scope.sessions : null;
+    const sessions = argStr(a.session) ? sessionList(argStr(a.session), projects) : prev && prev.scope ? prev.scope.sessions : null;
     if (!id && (!sessions || !sessions.length)) fail('a folder without an item id needs --session <id[,id]>');
     const root = argStr(a.root) ? researchRoot(a) : itemRootOf(dir);
     const cfg = loadConfig(root);
@@ -1033,25 +1209,16 @@ if (require.main === module) {
     for (const s of sessions || []) claims[s] = key;
     const r = writeItem({ id, key, sessions }, dir, col, cfg, claims);
     if (!r) fail(`no transcript usage found for ${id ? ref(id, itemTracker(dir)) : key} under ${projects}`);
-    const dash = cmd === 'refresh' ? writeReport(root, col, cfg) : null;
-    process.stdout.write(
-      JSON.stringify({
-        item_dir: dir.replace(/\\/g, '/'),
-        usd: +r.total.usd.toFixed(2),
-        calls: r.total.calls,
-        sessions: r.sessions,
-        status: r.status,
-        signals: flagsOf(metricsOf(r, cfg, r.estimate ? expectedRange(r.estimate.size, [], loadPrices()) : null), cfg),
-        dashboard: dash,
-      }) + '\n'
-    );
+    process.stdout.write(summaryLine(dir, r, cfg, cmd === 'refresh' ? writeReport(root, col, cfg) : null));
+  } else if (cmd === 'adhoc') {
+    recordAdhoc(a, projects);
   } else if (cmd === 'report') {
     const root = researchRoot(a);
     const cfg = loadConfig(root);
     process.stdout.write(JSON.stringify(writeReport(root, a['no-scan'] ? null : collect(projects), cfg)) + '\n');
   } else {
-    fail('usage: dw-usage.js item|refresh --id <id> [--root <dir> | --item-dir <dir>] [--session <id,...>] | report [--root <dir>] [--no-scan]');
+    fail('usage: dw-usage.js item|refresh --id <id> [--root <dir> | --item-dir <dir>] [--session auto|<id,...>] | adhoc --title <text> [--type <type>] [--size <size>] [--session auto|<id,...>] [--root <dir>] | report [--root <dir>] [--no-scan]');
   }
 }
 
-module.exports = { areaOf, loadConfig, metricsOf, flagsOf, activeMin };
+module.exports = { areaOf, loadConfig, metricsOf, flagsOf, activeMin, resolveCurrentSession };

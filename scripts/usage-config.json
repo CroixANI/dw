@@ -1,5 +1,5 @@
 {
-  "_note": "dw usage settings. Override any top-level key in <research root>/usage-config.local.json (thresholds merge per rule, other keys are replaced as a whole). Regexes match the file path with forward slashes; a repo-relative path from a PR gets a leading '/'. $1, $2 = capture groups; an empty or missing group in 'module' falls back to the area.",
+  "_note": "dw usage settings. Override any top-level key in <research root>/usage-config.local.json or .local.yaml; an optional usage-config.yaml beside this file also overrides it (thresholds merge per rule, other keys are replaced as a whole). Regexes match the file path with forward slashes; a repo-relative path from a PR gets a leading '/'. $1, $2 = capture groups; an empty or missing group in 'module' falls back to the area.",
   "active_gap_min": 15,
   "context_heavy_tokens": 150000,
   "areas": {
