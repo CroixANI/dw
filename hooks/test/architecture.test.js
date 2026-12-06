@@ -531,6 +531,7 @@ test('steps: deliver build/review/ship atomic steps exist with expected phases, 
     'code-first-tests': ['tests', ['test-author']],
     verify: ['verify', ['test-runner']],
     'code-review': ['review', ['code-reviewer', 'researcher']],
+    'security-review': ['review', ['security-reviewer', 'researcher']],
     commit: ['commit', []],
     pr: ['pr', ['researcher']],
     'pr-sweep': ['sweep', ['test-author', 'implementer', 'test-runner', 'researcher']],
@@ -541,9 +542,9 @@ test('steps: deliver build/review/ship atomic steps exist with expected phases, 
     assert.strictEqual(steps[name].frontmatter.phase, phase, `${name} phase`);
     assert.deepStrictEqual(steps[name].frontmatter.agents, agents, `${name} agents`);
   }
-  assert.strictEqual(Object.keys(steps).length, 23, 'expected all 23 atomic steps in steps/');
+  assert.strictEqual(Object.keys(steps).length, 24, 'expected all 24 atomic steps in steps/');
 
-  for (const name of ['commit', 'pr', 'pr-sweep']) {
+  for (const name of ['commit', 'pr', 'pr-sweep', 'security-review']) {
     const skill = fs.readFileSync(path.join(ROOT, 'skills', name, 'SKILL.md'), 'utf8');
     assert.ok(skill.includes(`steps/${name}.md`), `skills/${name}/SKILL.md must point to steps/${name}.md`);
     assert.ok(skill.split('\n').length <= 20, `skills/${name}/SKILL.md must stay a thin wrapper`);

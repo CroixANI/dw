@@ -3,7 +3,7 @@ step: implement
 summary: Run the implementer agent in plan mode or fix mode (verify failures or triaged review fixes), record plan deviations, and verify test locks
 phase: implement
 agents: [implementer]
-reads: [plan.md, spec.md, runs/verify-<n>.md, runs/review-ledger.md]
+reads: [plan.md, spec.md, runs/verify-<n>.md, runs/review-ledger.md, runs/security-ledger.md]
 writes: [source files, plan.md]
 ---
 
@@ -15,7 +15,7 @@ writes: [source files, plan.md]
 - Caller specifies the mode:
   - **Plan mode** (default): implement `plan.md` across repos whose plan section lists files.
   - **Fix mode (`failures_file` or `prod_bug`):** fix failing verification tests from `<item>/runs/verify-<n>.md` for the failing repo(s), or fix a production defect reported via `PROD_BUG(details)` from `code-first-tests`.
-  - **Fix mode (`review_fixes`):** apply only the triaged `fix` ids from `<item>/runs/review-ledger.md`.
+  - **Fix mode (`review_fixes`):** apply only the triaged `fix` ids from `<item>/runs/review-ledger.md` or `<item>/runs/security-ledger.md` (whichever review step returned `FIX_NEEDED`).
 
 ## Execution
 1. **Plan mode:**

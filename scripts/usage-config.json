@@ -13,7 +13,7 @@
     "understand": ["dw:start", "dw:grill", "dw:investigate", "dw:scope", "dw:split", "dw:researcher", "Explore", "Plan", "dw:log-analyst", "dw:complexity-estimator"],
     "implement": ["dw:implementer", "dw:simplifier", "dw:deliver"],
     "test": ["dw:test-author", "dw:test-runner", "dw:unlock-tests"],
-    "review": ["dw:code-reviewer", "code-review", "simplify"],
+    "review": ["dw:code-reviewer", "dw:security-reviewer", "dw:security-review", "code-review", "simplify"],
     "pr feedback": ["dw:pr-sweep"],
     "ceremony": ["dw:worktree", "dw:commit", "dw:pr", "dw:resume", "dw:github-conventions", "dw:ado-conventions", "dw:setup-repo", "dw:usage", "dw:status"]
   },

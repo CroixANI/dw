@@ -57,6 +57,16 @@ After pulling a new version (or merging a change to your local clone):
 ```
 Restart the session if hooks or skills do not appear to change. When you change behaviour yourself, bump `version` in both manifests (`.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`), or the update sees nothing new.
 
+## Architecture
+dw is four layers; each layer only references the one below it, and a new stage is added declaratively without editing `hooks/` or `scripts/dw-state.js`:
+
+| Layer | Folder | Role |
+|---|---|---|
+| 1. WHO | `agents/` | Subagents with a fixed tool set and an output contract (`code-reviewer`, `security-reviewer`, ...). |
+| 2. HOW | `steps/` | Atomic steps (`step`, `phase`, `agents`, `reads`, `writes`; Preconditions / Execution / Exit Criteria). |
+| 3. WHAT | `workflows/` | Ordered step lists with gates, `when` conditions and bounded loops (`deliver`, `task-implement`, `bug-fix`, ...). |
+| 4. ENTRY | `skills/` | Thin `/dw:*` commands that start a workflow or a single step (`/dw:security-review` is one step run standalone). |
+
 ## Workflow
 ```mermaid
 flowchart TD
@@ -75,9 +85,11 @@ flowchart TD
   SI -->|code-first| TA2[test-author: tests] --> TR
   SI -->|test-first| TR["test-runner: Proof once (pre-commit run)"]
   TR -->|FAIL, max 2| IM
-  TR -->|PASS| CR["code-reviewer (fresh): Bugs / Security / Compliance"]
+  TR -->|PASS| CR["code-reviewer (fresh): Bugs / Compliance"]
   CR -->|Important| IM
-  CR -->|clean| G2{{"gate 2: commit → release lock"}} --> G3{{"gate 3: push + PR"}} --> SW["/dw:pr-sweep"]
+  CR -->|clean| SR["security-reviewer (fresh): AppSec"]
+  SR -->|Important| IM
+  SR -->|clean| G2{{"gate 2: commit → release lock"}} --> G3{{"gate 3: push + PR"}} --> SW["/dw:pr-sweep"]
 ```
 
 | Stage | Reads | Writes |
@@ -125,6 +137,7 @@ The `tracker` option says where numbered items live. Everything else (spec, plan
 | `/dw:pr [--draft] [--stack]` | Push plus PR, or a `gh stack` of PRs (gate 3). |
 | `/dw:pr-sweep [n]` | One cycle over unresolved review threads and failing checks: fix, test once, push, reply. |
 | `/dw:setup-repo [path]` | Infers the repo profile and writes `.claude/dw.yaml` after approval. |
+| `/dw:security-review [base-branch \| item id]` | Fresh-context AppSec review of an item or any git branch diff (authz, injection, secrets, SSRF/crypto/guardrails). Findings only; every Important finding is recorded in `runs/security-ledger.md` and never dismissed without you. Also runs as a step of `deliver`, `task-implement` and `bug-fix`. |
 | `/dw:usage [id]` | Without an id or active item it records the current session as ad-hoc work (one question: title, category, size) under `<research_root>/archive/adhoc-<date>-<slug>` (refused for a session that already counts for an item). Tokens and estimated $ per item (main session + subagents) broken down by stages and areas (from changed files, filterable on the dashboard), with threshold signals, written to `<item>/usage.md` + `usage.json`, plus `<research_root>/usage-dashboard.html` and `usage-help.html`. Config lives in `scripts/usage-config.json` (optionally `usage-config.yaml`; overridable in `<research_root>/usage-config.local.json` or `.local.yaml`), refreshes automatically at session end (`usage_auto_refresh`), and marks an item merged once its PR in `plan.md` is merged. |
 | `/dw:unlock-tests <reason>` | Removes the test lock of the current checkout (asks you first). The reason is logged in `plan.md`. |
 
@@ -140,7 +153,8 @@ Knowledge skills that Claude loads by itself: `worktree`, `github-conventions`, 
 | implementer | inherit | production code only, no test runs | files changed, build, deviations |
 | simplifier | sonnet | only files already in the diff, no tests | edits, LOC delta |
 | test-runner | sonnet | `<item>/runs/*` | pass/fail plus root-cause notes |
-| code-reviewer | opus | – | findings by pass and severity |
+| code-reviewer | opus | – | Bugs / Compliance findings by severity |
+| security-reviewer | opus | – | AppSec findings (`S` ids) and hardening notes |
 
 ## Stacks: profiles, presets and `/dw:setup-repo`
 dw's core knows no language. Hooks and agents only use a **repo profile**:
@@ -169,7 +183,7 @@ The same files also carry `tracker`, `ado`, `github` and `workflow_defaults`, so
 | `free_text_tracking` | `ask`, `tracker`, `local` |
 | `grill_on_child_tasks` | `skip`, `ask`, `always` |
 | `default_test_mode` | `ask`, `test-first`, `code-first` |
-| `security_review` | `always`, `auto`, `off` (accepted and reported; no step reads it yet) |
+| `security_review` | `always`, `auto`, `off`: whether the `security-review` step runs (`auto` = only when the diff touches auth, api, db, crypto, permissions, dependencies or hooks) |
 | `auto_archive` | `ask`, `true`, `false` |
 | `prompt_setup_repo` | `true`, `false` |
 
@@ -197,7 +211,7 @@ Limits: no cross-repo merge ordering and no `gh stack` spanning repos.
 | discards | `reset --hard`, `restore`, `clean -f`, `stash drop`, `branch -D`, `rebase`, `worktree remove --force`, forced `switch`/`checkout` | they lose work |
 
 ## Review triage
-The code-reviewer is a fresh model, so it can be wrong or over-reach, and each cheap-looking fix grows the diff. Before any fix, the orchestrator checks every Important finding at its cited `path:line` and records an outcome in a ledger: `fix`, `disagree` (with evidence) or `decline` (out of scope or a nit, listed as a follow-up). Security findings, and findings on any topic under `## Never dismiss` in the repo's `REVIEW.md`, are never dismissed without you. The implementer gets only the `fix` items and is told to make the smallest change; `git diff --shortstat` is checked before and after, and the ledger goes to the single re-review.
+The code-reviewer is a fresh model, so it can be wrong or over-reach, and each cheap-looking fix grows the diff. Before any fix, the orchestrator checks every Important finding at its cited `path:line` and records an outcome in a ledger: `fix`, `disagree` (with evidence) or `decline` (out of scope or a nit, listed as a follow-up). Security findings (owned by the separate `security-review` step, which never lets the orchestrator dismiss an Important finding), and findings on any topic under `## Never dismiss` in the repo's `REVIEW.md`, are never dismissed without you. The implementer gets only the `fix` items and is told to make the smallest change; `git diff --shortstat` is checked before and after, and the ledger goes to the single re-review.
 
 ## When tests run
 Tests run at two points, not after every code change:
@@ -251,7 +265,7 @@ Cleaning up an item (after merge, or whenever you ask to remove its worktree/bra
 
 ## Develop
 ```text
-npm test                        # hook + dw-state unit tests (node --test)
+npm test                        # hook, dw-state and architecture tests (node --test)
 claude plugin validate . --strict
 claude plugin eval . --trust-plugin --scaffold --allow-tools Bash Edit Write Agent --ablation none --no-publish -j 3   # see evals/README.md
 ```

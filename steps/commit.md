@@ -3,7 +3,7 @@ step: commit
 summary: Create a scoped commit per changed repo (Gate 2) using the commit-message template and release test locks
 phase: commit
 agents: []
-reads: [plan.md, spec.md, runs/verify-<n>.md, runs/review-ledger.md]
+reads: [plan.md, spec.md, runs/verify-<n>.md, runs/review-ledger.md, runs/security-ledger.md]
 writes: [git commit, <git-dir>/dw/tests-locked.json]
 ---
 
@@ -12,7 +12,7 @@ For a `dw` item this replaces any other commit helper the repo documents (the us
 
 ## Preconditions
 - You are in the item's worktree (or the bound repo's checkout you were given), not on a protected branch (`dw-state.js status` + `plan.md`).
-- `test-runner`'s last result (this repo's block, with several repos) is `PASS` (or the user explicitly accepted otherwise in the conversation), and code review has no open Important findings. Exception: the optional red-test-only commit during `red-tests` does not require `PASS`/review preconditions and leaves test locks in place.
+- `test-runner`'s last result (this repo's block, with several repos) is `PASS` (or the user explicitly accepted otherwise in the conversation), and neither `code-review` nor `security-review` (when it ran) has an open Important finding. Exception: the optional red-test-only commit during `red-tests` does not require `PASS`/review preconditions and leaves test locks in place.
 - If any precondition is missing, say what is missing and return `BLOCKED(reason)`.
 
 ## Execution
