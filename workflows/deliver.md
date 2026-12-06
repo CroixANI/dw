@@ -33,6 +33,14 @@ steps:
       run: [implement, verify]
       then: code-review
       max: 1
+  - step: security-review
+    when: security_review != off
+    loop:
+      on: FIX_NEEDED
+      run: [implement, verify]
+      then: security-review
+      max: 1
+      on_exceed: escalate
   - step: commit
     gate: 2
     reset_after: true
@@ -60,6 +68,7 @@ steps:
 | `code-first-tests` | `when: code-first` | — | `${CLAUDE_PLUGIN_ROOT}/steps/code-first-tests.md` |
 | `verify` | `loop: FAIL → [implement] → verify (max 2)` | — | `${CLAUDE_PLUGIN_ROOT}/steps/verify.md` |
 | `code-review` | `loop: FIX_NEEDED → [implement, verify] → code-review (max 1)` | — | `${CLAUDE_PLUGIN_ROOT}/steps/code-review.md` |
+| `security-review` | `when: security_review != off` (`auto`: only when the diff touches auth/api/db/crypto/permissions/deps/hooks or high-risk files); `loop: FIX_NEEDED → [implement, verify] → security-review (max 1, on_exceed: escalate)` | — | `${CLAUDE_PLUGIN_ROOT}/steps/security-review.md` |
 | `commit` | Gate 2 | reset point 2 | `${CLAUDE_PLUGIN_ROOT}/steps/commit.md` |
 | `pr` | Gate 3 | — | `${CLAUDE_PLUGIN_ROOT}/steps/pr.md` |
 | `pr-sweep` | always | — | `${CLAUDE_PLUGIN_ROOT}/steps/pr-sweep.md` |
@@ -70,6 +79,6 @@ flowchart LR
   iteration-init["iteration-init?"] --> grill --> workspace-init --> plan["plan (Gate 1)"]
   plan --> bind-repos["bind-repos?"] --> estimate["estimate (reset)"]
   estimate --> red-tests["red-tests?"] --> implement --> simplify --> code-first-tests["code-first-tests?"]
-  code-first-tests --> verify["verify (loop <=2)"] --> code-review["code-review (loop <=1)"]
-  code-review --> commit["commit (Gate 2, reset)"] --> pr["pr (Gate 3)"] --> pr-sweep --> close
+  code-first-tests --> verify["verify (loop <=2)"] --> code-review["code-review (loop <=1)"] --> security-review["security-review (loop <=1)"]
+  security-review --> commit["commit (Gate 2, reset)"] --> pr["pr (Gate 3)"] --> pr-sweep --> close
 ```

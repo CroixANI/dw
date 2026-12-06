@@ -18,6 +18,7 @@ One artifact per stage, all lowercase file names, following the AI-Native SDLC c
 | `estimate.json` | after plan approval | deliver (complexity-estimator) | `/dw:usage` |
 | `runs/verify-<n>.md` | verify | test-runner | implementer, user |
 | `runs/review-ledger.md` | review | deliver | code-reviewer, user |
+| `runs/security-ledger.md` | review | deliver, security-review | security-reviewer, user |
 | `documents/` | investigate | downloaded attachments, extracted archives, `log-analysis.md` | investigate |
 
 Bugs, features and epics have a `spec.md` with only `## Source`; their findings live in `outcomes.md`. Decisions stay empty unless `/dw:grill` runs.

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0 — 2026-12-06
+
+- 4-layer modular architecture (`agents/` → `steps/` → `workflows/` → `skills/`), YAML configuration (`.claude/dw.yaml`) and standalone `/dw:usage` for ad-hoc sessions.
+- New `security-reviewer` agent (read-only AppSec passes), atomic `steps/security-review.md` and standalone `/dw:security-review [base-branch | item id]`. The orchestrator never dismisses an Important security finding: each goes to `runs/security-ledger.md` and is fixed or escalated to the user.
+- `security-review` wired after `code-review` in `deliver`, `task-implement` and `bug-fix` (`workflow_defaults.security_review`: `always` | `auto` | `off`).
+- `code-reviewer` narrowed to Bugs and Compliance.
+- Added with zero edits to `hooks/*.js` or `scripts/dw-state.js`.
+
 ## 0.3.0 — 2026-12-01
 
 - Azure DevOps as a second tracker (`tracker` option: `github` | `ado`). Code and PRs stay on GitHub. New options `ado_org`, `ado_project`, `ado_type_map`, `ado_mcp_servers`.

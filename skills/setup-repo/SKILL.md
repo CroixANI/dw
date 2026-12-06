@@ -29,7 +29,7 @@ dw itself knows no stack. Hooks and agents read a **repo profile**, resolved per
    | `copy_untracked` | git-ignored files a new worktree needs, e.g. `[".env.local"]` |
    | `single_command_shell` | `true` if the repo's permission allow-list forbids `&&`, pipes and `git -C` |
    | `tracker`, `ado`, `github` | where work items live and their defaults (org, project, area and iteration path, wiki; labels) so dw stops asking; take them from the repo or the user, never guess |
-   | `workflow_defaults` | standing answers: `isolation`, `free_text_tracking`, `grill_on_child_tasks`, `default_test_mode`, `auto_archive`, `prompt_setup_repo` (`security_review` is accepted and reported, no step reads it yet) |
+   | `workflow_defaults` | standing answers: `isolation`, `free_text_tracking`, `grill_on_child_tasks`, `default_test_mode`, `auto_archive`, `security_review`, `prompt_setup_repo` |
    Every command must be non-interactive (no watch mode). Cite where each came from (`package.json scripts.test`, `ci.yml:23`); mark guesses as guesses.
 4. **Approve.** One `AskUserQuestion`: Write `.claude/dw.yaml` (Recommended; name the existing file instead when there is one) / Write to the research-root override (`dw-repos.yaml`) instead / Edit first / Cancel. The write asks again (a hook guards these files). Never write without the user's answer.
 5. **Write** YAML with only the agreed fields (block style; single-quote regexes and paths with backslashes; no anchors, multi-line strings or tabs: dw reads a YAML subset). An existing `.json` profile stays pretty JSON. Then run `profile` again and report `profile_source`, the effective fields and any `warnings` in ≤ 8 lines.

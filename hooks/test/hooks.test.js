@@ -2148,7 +2148,7 @@ test('0.2.0+: short descriptions, review budget, PR Proof/secrets check, and rel
   const skillFiles = skillDirs.map((d) => path.join(ROOT, 'skills', d.name, 'SKILL.md'));
   const agentFiles = fs.readdirSync(path.join(ROOT, 'agents')).filter((f) => f.endsWith('.md')).map((f) => path.join(ROOT, 'agents', f));
   const allFiles = [...skillFiles, ...agentFiles];
-  assert.strictEqual(allFiles.length, 25); // 0.3.0: + ado-conventions
+  assert.strictEqual(allFiles.length, 27); // 0.3.0: + ado-conventions; 0.4.0: + security-reviewer, security-review
 
   let totalBytes = 0;
   let allDescs = '';
@@ -2170,6 +2170,21 @@ test('0.2.0+: short descriptions, review budget, PR Proof/secrets check, and rel
     for (const token of ['verdict:', 'base_sha', 'fix_files', 'runs/review-ledger.md']) {
       assert.ok(text.includes(token), `${name} missing ${token}`);
     }
+  }
+  const secStep = fs.readFileSync(path.join(ROOT, 'steps', 'security-review.md'), 'utf8');
+  const secAgent = fs.readFileSync(path.join(ROOT, 'agents', 'security-reviewer.md'), 'utf8');
+  for (const [name, text] of [['security-review.md', secStep], ['security-reviewer.md', secAgent]]) {
+    for (const token of ['verdict:', 'base_sha', 'fix_files', 'runs/security-ledger.md']) {
+      assert.ok(text.includes(token), `${name} missing ${token}`);
+    }
+  }
+  assert.ok(!/Security\|/.test(reviewer) && reviewer.includes('[Bugs|Compliance]'), 'code-reviewer owns Bugs and Compliance only');
+  for (const w of ['deliver', 'task-implement', 'bug-fix']) {
+    const steps = require('../lib/workflows').loadWorkflows(ROOT)[w].frontmatter.steps.map((s) => s.step);
+    assert.strictEqual(steps[steps.indexOf('code-review') + 1], 'security-review', `${w}: security-review right after code-review`);
+    const entry = require('../lib/workflows').loadWorkflows(ROOT)[w].frontmatter.steps.find((s) => s.step === 'security-review');
+    assert.strictEqual(entry.when, 'security_review != off');
+    assert.deepStrictEqual(entry.loop, { on: 'FIX_NEEDED', run: ['implement', 'verify'], then: 'security-review', max: 1, on_exceed: 'escalate' });
   }
 
   const prStep = fs.readFileSync(path.join(ROOT, 'steps', 'pr.md'), 'utf8');
